@@ -1,0 +1,96 @@
+import os
+from esgo.core import logger
+from esgo.core.config import load_config, save_config
+from esgo.runners.proton_finder import get_installed_protons
+from esgo.core.i18n import _t, set_language
+from esgo.core.cli_utils import get_single_char
+
+def menu_settings():
+    """Genel ayarların, yapılandırmaların yapılacağı alt menü."""
+    config = load_config()
+    
+    while True:
+        print(f"\n=== {_t('menu_settings')} ===")
+        print(f"1) {_t('lang_name')}: {config.language.upper()}")
+        print(f"2) {_t('settings_presets')}")
+        print(f"3) {_t('settings_download')}: {config.download_path or _t('not_set')}")
+        print(f"4) {_t('settings_prefix')}: {config.prefix_path or _t('not_set')}")
+        print(f"5) {_t('settings_proton')}: {config.proton_path or _t('not_set')}")
+        print(f"6) {_t('settings_update_tools')}")
+        verbose_state = _t('enabled') if getattr(config, 'verbose_output', True) else _t('disabled')
+        print(f"7) {_t('settings_verbose')}: {verbose_state}")
+        print(f"*) {_t('log_folder_auto')}: {config.get_log_dir()}")
+        print(f"q) {_t('menu_back')}")
+        
+        choice = get_single_char(f"\n{_t('choice')}: ").strip().lower()
+        
+        if choice == '1':
+            print("\n1) Türkçe / Turkish")
+            print("2) İngilizce / English")
+            lang_sel = get_single_char(f"{_t('choice')}: ").strip()
+            if lang_sel == '1':
+                config.language = 'tr'
+            elif lang_sel == '2':
+                config.language = 'en'
+            
+            if lang_sel in ['1', '2']:
+                set_language(config.language)
+                save_config(config)
+                print(_t('settings_language_changed').format(language=config.language))
+        elif choice == '2':
+            from esgo.cli.presets_menu import menu_manage_presets
+            menu_manage_presets()
+        elif choice == '3':
+            new_val = input(f"{_t('settings_download_prompt')}\n> ").strip()
+            if new_val:
+                config.download_path = new_val
+                save_config(config)
+        elif choice == '4':
+            new_val = input(f"{_t('settings_prefix_prompt')}\n> ").strip()
+            if new_val:
+                config.prefix_path = new_val
+                save_config(config)
+        elif choice == '5':
+            protons = get_installed_protons()
+            print(f"\n--- {_t('settings_found_protons')} ---")
+            for i, (p_name, p_path) in enumerate(protons):
+                print(f"{i+1}) {p_name}")
+            print(f"m) {_t('settings_manual_path')}")
+            print(f"q) {_t('cancel')}")
+            
+            sel = get_single_char(f"\n{_t('choice')}: ").strip().lower()
+            if sel == 'q':
+                continue
+            elif sel == 'm':
+                new_val = input(f"\n{_t('settings_proton_prompt')}: ").strip()
+                if new_val:
+                    config.proton_path = new_val
+                    save_config(config)
+            else:
+                try:
+                    idx = int(sel) - 1
+                    if 0 <= idx < len(protons):
+                        config.proton_path = protons[idx][1]
+                        save_config(config)
+                    else:
+                        print(_t('error_invalid_choice'))
+                except ValueError:
+                    print(_t('error_invalid_choice'))
+        elif choice == '6':
+            from esgo.core.tool_downloader import download_tool
+            print(f"\n=== {_t('settings_tool_update_title')} ===")
+            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton"]
+            for t in tools:
+                download_tool(t)
+            print(f"\n[{_t('info')}] {_t('settings_tools_updated')}")
+        elif choice == '7':
+            current = getattr(config, 'verbose_output', True)
+            config.verbose_output = not current
+            save_config(config)
+            state = _t('enabled') if config.verbose_output else _t('disabled')
+            print(f"\n[{_t('info')}] {_t('settings_verbose_changed').format(state=state)}")
+
+        elif choice == 'q':
+            break
+        else:
+            print(f"{_t('error_invalid_choice')}")

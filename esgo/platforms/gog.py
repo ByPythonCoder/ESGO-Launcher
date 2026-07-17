@@ -1,0 +1,365 @@
+import json
+import os
+import subprocess
+import re
+import time
+import urllib.request
+import urllib.parse
+import urllib.error
+from esgo.platforms.base import BasePlatform
+from esgo.core.tool_manager import get_tool_path
+from esgo.core import logger
+from esgo.core.config import CONFIG_DIR, load_config
+from esgo.core.file_utils import safe_json_save
+from esgo.core.i18n import _t
+
+GOGDL_CLIENT_ID = os.environ.get("ESGO_GOG_CLIENT_ID", "46899977096215655")
+GOGDL_CLIENT_SECRET = os.environ.get("ESGO_GOG_CLIENT_SECRET", "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9")
+
+
+class GogPlatform(BasePlatform):
+    def __init__(self):
+        self.bin_path = get_tool_path("gogdl")
+        self.auth_file = os.path.join(CONFIG_DIR, "gog_auth.json")
+
+    def _get_token_data(self) -> dict:
+        """Auth dosyasından gogdl'nin yazdığı nested formatta token verilerini çeker."""
+        if not os.path.exists(self.auth_file):
+            return {}
+        try:
+            with open(self.auth_file, "r", encoding="utf-8") as f:
+                root = json.load(f)
+            if GOGDL_CLIENT_ID in root:
+                return root[GOGDL_CLIENT_ID]
+            return root
+        except Exception:
+            return {}
+
+    def _save_token_data(self, data: dict) -> None:
+        """Token verilerini gogdl ile uyumlu formatta kaydeder."""
+        if os.path.exists(self.auth_file):
+            try:
+                with open(self.auth_file, "r", encoding="utf-8") as f:
+                    root = json.load(f)
+            except Exception:
+                root = {}
+        else:
+            root = {}
+        root[GOGDL_CLIENT_ID] = data
+        safe_json_save(self.auth_file, root)
+
+    def _refresh_token_if_needed(self) -> str:
+        """Token dosyasındaki refresh token ile access token'ı yeniler ve döndürür."""
+        token_data = self._get_token_data()
+        refresh_token = token_data.get("refresh_token")
+        if not refresh_token:
+            return ""
+
+        url = "https://auth.gog.com/token"
+        params = {
+            "client_id": GOGDL_CLIENT_ID,
+            "client_secret": GOGDL_CLIENT_SECRET,
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        }
+        enc_data = urllib.parse.urlencode(params).encode("utf-8")
+        req = urllib.request.Request(url, data=enc_data, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=15) as res:
+                new_data = json.loads(res.read().decode("utf-8"))
+        except Exception as e:
+            logger.error(f"GOG token yenileme hatasi: {e}")
+            return ""
+
+        if "access_token" in new_data:
+            new_data["loginTime"] = time.time()
+            token_data.update(new_data)
+            self._save_token_data(token_data)
+            return new_data["access_token"]
+        return ""
+
+    def is_authenticated(self) -> bool:
+        if not self.bin_path:
+            return False
+        token_data = self._get_token_data()
+        access_token = token_data.get("access_token")
+        if not access_token:
+            return False
+
+        url = "https://embed.gog.com/account/getFilteredProducts?mediaType=1&page=1"
+        req = urllib.request.Request(url)
+        req.add_header("Authorization", f"Bearer {access_token}")
+        req.add_header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:
+                if res.status == 200:
+                    return True
+        except urllib.error.HTTPError as he:
+            if he.code == 401:
+                new_token = self._refresh_token_if_needed()
+                return bool(new_token)
+        except Exception:
+            pass
+        return False
+
+    def login(self) -> None:
+        if not self.bin_path:
+            print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
+            return
+
+        print(f"\n--- {_t('gog_login_title')} ---")
+        login_url = f"https://login.gog.com/auth?client_id={GOGDL_CLIENT_ID}&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=default"
+        print(_t('gog_login_step1'))
+        print(f"   {login_url}\n")
+        print(_t('gog_login_step2'))
+        print(_t('gog_login_step2b'))
+        
+        entered = input(f"\n{_t('gog_code_prompt')}: ").strip()
+        if not entered:
+            print(f"[{_t('cancel')}] {_t('login_cancelled')}")
+            return
+            
+        code = entered
+        if "code=" in entered:
+            try:
+                parsed = urllib.parse.urlparse(entered)
+                queries = urllib.parse.parse_qs(parsed.query)
+                if "code" in queries:
+                    code = queries["code"][0]
+            except Exception:
+                pass
+                
+        print(f"\n{_t('gog_verifying_login')}")
+        cmd = [self.bin_path, "--auth-config-path", self.auth_file, "auth", "--code", code]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if res.returncode == 0:
+                print(f"[{_t('success')}] {_t('gog_login_success')}")
+            else:
+                print(f"[{_t('error')}] {_t('gog_login_failed').format(output=res.stderr or res.stdout)}")
+        except Exception as e:
+            print(f"[{_t('error')}] {_t('gog_login_error').format(error=e)}")
+
+    def logout(self) -> None:
+        print(f"\n--- {_t('gog_logout_title')} ---")
+        if os.path.exists(self.auth_file):
+            try:
+                os.remove(self.auth_file)
+                print(f"[{_t('success')}] {_t('gog_logout_success')}")
+            except Exception as e:
+                print(f"[{_t('error')}] {_t('gog_logout_failed').format(error=e)}")
+        else:
+            print(f"[{_t('info')}] {_t('gog_no_session')}")
+
+    def get_games(self) -> list[dict]:
+        if not self.bin_path:
+            return []
+
+        token_data = self._get_token_data()
+        access_token = token_data.get("access_token", "")
+
+        if not access_token:
+            access_token = self._refresh_token_if_needed()
+            
+        if not access_token:
+            print(f"[{_t('error')}] {_t('gog_invalid_session')}")
+            return []
+            
+        print(f"\n{_t('gog_fetching_library')}")
+        games = []
+        page = 1
+        while True:
+            url = f"https://embed.gog.com/account/getFilteredProducts?mediaType=1&page={page}"
+            req = urllib.request.Request(url)
+            req.add_header("Authorization", f"Bearer {access_token}")
+            req.add_header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as res:
+                    data = json.loads(res.read().decode("utf-8"))
+            except urllib.error.HTTPError as he:
+                if he.code == 401:
+                    access_token = self._refresh_token_if_needed()
+                    if not access_token:
+                        break
+                    continue
+                logger.error(f"GOG kütüphanesi çekme hatası (Sayfa {page}): {he}")
+                break
+            except Exception as e:
+                logger.error(f"GOG kütüphanesi çekme hatası (Sayfa {page}): {e}")
+                break
+                
+            products = data.get("products", [])
+            if not products:
+                break
+            for p in products:
+                title = p.get("title")
+                app_name = str(p.get("id"))
+                games.append({"app_name": app_name, "title": title})
+            total_pages = data.get("totalPages", 1)
+            if page >= total_pages:
+                break
+            page += 1
+                
+        return sorted(games, key=lambda x: x["title"].lower())
+
+    def _candidate_install_dirs(self) -> list[str]:
+        config = load_config()
+        roots = [
+            config.download_path,
+            os.path.expanduser("~/Games/Heroic"),
+            os.path.expanduser("~/Games/GOG"),
+            os.path.expanduser("~/GOG Games"),
+        ]
+        candidates = []
+        seen = set()
+
+        for root in roots:
+            if not root or not os.path.isdir(root):
+                continue
+            for entry in os.listdir(root):
+                path = os.path.realpath(os.path.join(root, entry))
+                if path in seen or not os.path.isdir(path):
+                    continue
+                if entry.startswith("."):
+                    continue
+                candidates.append(path)
+                seen.add(path)
+        return candidates
+
+    def _parse_import_output(self, stdout: str) -> dict:
+        if not stdout:
+            return {}
+        try:
+            match = re.search(r"\{.*\}", stdout, re.DOTALL)
+            if match:
+                data = json.loads(match.group(0))
+                return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            pass
+        return {}
+
+    def _find_windows_exe(self, install_path: str) -> str:
+        ignored = {"unins000.exe", "uninstaller.exe", "setup.exe", "unitycrashhandler64.exe", "unitycrashhandler32.exe"}
+        best = ""
+        for root, dirs, files in os.walk(install_path):
+            dirs[:] = [d for d in dirs if d.lower() not in {"__redist", "_redist", "redist", "support", "directx"}]
+            for file_name in files:
+                lower = file_name.lower()
+                if not lower.endswith(".exe") or lower in ignored:
+                    continue
+                exe_path = os.path.join(root, file_name)
+                if os.path.basename(install_path).lower().replace(" ", "") in lower.replace(" ", ""):
+                    return exe_path
+                if not best:
+                    best = exe_path
+        return best
+
+    def _extract_imported_game(self, install_path: str, data: dict) -> dict:
+        game_id = (
+            data.get("game_id")
+            or data.get("gameId")
+            or data.get("id")
+            or data.get("product_id")
+            or data.get("productId")
+        )
+        title = (
+            data.get("title")
+            or data.get("name")
+            or data.get("game_title")
+            or data.get("product_name")
+            or os.path.basename(install_path)
+        )
+        exe = (
+            data.get("exe")
+            or data.get("executable")
+            or data.get("launchExecutable")
+            or data.get("launch_executable")
+            or ""
+        )
+
+        if exe and not os.path.isabs(exe):
+            exe = os.path.join(install_path, exe)
+        if not exe or not os.path.exists(exe):
+            exe = self._find_windows_exe(install_path)
+
+        if not game_id:
+            game_id = str(data.get("app_name") or os.path.basename(install_path))
+
+        if not exe or not os.path.exists(exe):
+            return {}
+
+        return {
+            "app_name": str(game_id),
+            "title": str(title),
+            "path": install_path,
+            "exe": exe,
+            "prefix": "",
+            "wine": "",
+        }
+
+    def get_installed_games(self) -> list[dict]:
+        if not self.bin_path:
+            print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
+            return []
+
+        found = []
+        seen_paths = set()
+        for install_path in self._candidate_install_dirs():
+            try:
+                cmd = [self.bin_path, "--auth-config-path", self.auth_file, "import", install_path]
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+                if res.returncode != 0:
+                    continue
+                data = self._parse_import_output(res.stdout)
+                game = self._extract_imported_game(install_path, data)
+                if game and game["exe"] not in seen_paths:
+                    found.append(game)
+                    seen_paths.add(game["exe"])
+            except subprocess.TimeoutExpired:
+                logger.warning(f"GOG import taraması zaman aşımına uğradı: {install_path}")
+            except Exception as e:
+                logger.debug(f"GOG import taraması atlandı ({install_path}): {e}")
+
+        return sorted(found, key=lambda x: x["title"].lower())
+
+    def install_game(self, app_name: str, install_path: str, title: str = ""):
+        if not self.bin_path:
+            print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
+            return
+            
+        print("\n" + _t('gog_download_started').format(title=title or app_name))
+        
+        safe_title = re.sub(r'[^a-zA-Z0-9]', '_', title or app_name)
+        full_path = os.path.join(install_path, safe_title)
+        
+        cmd = [
+            self.bin_path,
+            "--auth-config-path", self.auth_file,
+            "download",
+            app_name,
+            "--path", full_path,
+            "--platform", "windows"
+        ]
+
+        def _auto_import(task):
+            from esgo.core.library import load_games, save_games
+            from esgo.models.game_model import GameEntry
+            games = load_games()
+            if any(g.platform_id == app_name for g in games):
+                return
+            exe = self._find_windows_exe(full_path)
+            if not exe:
+                print(f"[{_t('warning')}] {_t('gog_exe_missing')}")
+                return
+            new_game = GameEntry(
+                name=title or app_name,
+                exe_path=exe,
+                source="gog",
+                platform_id=app_name,
+            )
+            games.append(new_game)
+            save_games(games)
+            print(f"[{_t('success')}] {_t('auto_added_game').format(name=new_game.name)}")
+
+        from esgo.core.download_manager import DownloadManager
+        DownloadManager().add_download(title or app_name, "GOG (gogdl)", cmd, post_install=_auto_import)
