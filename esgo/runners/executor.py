@@ -15,7 +15,7 @@ from esgo.core.file_utils import safe_rmtree
 from esgo.core import logger
 
 # D3D override regex — modül düzeyinde derlenerek her oyun başlatımında yeniden derlenmesi önlenir
-_D3D_OVERRIDE_RE = re.compile(r"d3d(9|10|11)=[^, ]*,?")
+_D3D_OVERRIDE_RE = re.compile(r"d3d(9|10|11)=[^; ]*;?")
 _DLL_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _HAS_TASKSET = shutil.which("taskset") is not None
 _HAS_FIREJAIL = shutil.which("firejail") is not None
@@ -313,13 +313,13 @@ def launch_game(game: GameEntry, config: EsgoConfig, use_logging: bool = False, 
         if config.verbose_output: print("[BİLGİ] Wined3D aktif: Vulkan sürücüleri gizlendi (OpenGL zorlanıyor).")
 
         if not is_proton:
-            final_overrides = _D3D_OVERRIDE_RE.sub("", final_overrides).strip(", ")
-            wined3d_rules = "d3d9=b,d3d10=b,d3d11=b"
-            final_overrides = f"{wined3d_rules},{final_overrides}" if final_overrides else wined3d_rules
+            final_overrides = _D3D_OVERRIDE_RE.sub("", final_overrides).strip("; ")
+            wined3d_rules = "d3d9=b;d3d10=b;d3d11=b"
+            final_overrides = f"{wined3d_rules};{final_overrides}" if final_overrides else wined3d_rules
             if config.verbose_output: print("[BİLGİ] Sistem Wine için Wined3D DLL kuralları eklendi.")
 
     if final_overrides:
-        clean_overrides = final_overrides.strip(", ").replace("b,b,", "").replace(",,", ",")
+        clean_overrides = final_overrides.strip("; ").replace(";;", ";")
         env["WINEDLLOVERRIDES"] = clean_overrides
         if config.verbose_output: print(f"[BİLGİ] DLL Overrides uygulanıyor: {clean_overrides}")
 
@@ -363,7 +363,7 @@ def launch_game(game: GameEntry, config: EsgoConfig, use_logging: bool = False, 
 
     # DLL override veri temizliği
     if game.dll_overrides:
-        game.dll_overrides = game.dll_overrides.strip(", ").replace("b,b,", "").replace(",,", ",")
+        game.dll_overrides = game.dll_overrides.strip("; ").replace(";;", ";")
 
     if game.use_virtual_desktop:
         cmd.append("explorer")

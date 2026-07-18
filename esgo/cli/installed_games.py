@@ -420,7 +420,7 @@ def edit_game_ui(game: GameEntry):
             while True:
                 print(f"\n--- {game.name} Uyumluluk ve Performans ---")
                 print("[UYARI] Ayarları kaydetmek için 'q' ile geri dönmelisiniz!")
-                print(f"1) 32-bit Prefix Zorla (Önerilen): {'[AÇIK]' if game.use_win32_prefix else '[KAPALI]'}")
+                print(f"1) 32-bit Prefix Zorla (Sadece Çok Eski Oyunlar İçin): {'[AÇIK]' if game.use_win32_prefix else '[KAPALI]'}")
                 print(f"2) Çevre Değişkenleri: {game.env_vars or 'Yok'}")
                 print(f"3) DLL Overrides: {game.dll_overrides.strip(', ') or 'Yok'}")
                 print(f"4) DLSS / FSR / NVAPI Upscaling: {'[AÇIK]' if getattr(game, 'use_upscaling', False) else '[KAPALI]'}")
@@ -439,11 +439,13 @@ def edit_game_ui(game: GameEntry):
                 print(f"17) Windows XP Modu: {'[AÇIK]' if game.force_winxp else '[KAPALI]'}")
                 print(f"18) Winetricks: {game.winetricks or 'Yok (Sürekli kurulum)'}")
                 print(f"19) X11 Zorla (Wayland Kapat): {'[AÇIK]' if game.force_x11 else '[KAPALI]'}")
+                print("20) Winecfg Aç")
                 print("q) Geri Dön")
                 
                 # Menü her açıldığında veri temizliği yapalım
                 if game.dll_overrides:
-                    game.dll_overrides = game.dll_overrides.strip(", ").replace("b,b,", "").replace(",,", ",")
+                    game.dll_overrides = re.sub(r'(?<=[nbd]),(?=[a-zA-Z0-9_]+=)', ';', game.dll_overrides)
+                    game.dll_overrides = game.dll_overrides.strip("; ").replace(";;", ";")
 
                 sub_ans = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
                 if sub_ans == '1':
@@ -454,6 +456,7 @@ def edit_game_ui(game: GameEntry):
                         input("Devam etmek için Enter...")
                 elif sub_ans == '2':
                     print(f"Mevcut Değişkenler: {game.env_vars or 'Yok'}")
+                    print("Örnek kullanım: DXVK_HUD=1 MANGOHUD=1")
                     game.env_vars = input("Yeni çevre değişkenleri (Temizlemek için Enter): ").strip()
                 elif sub_ans == '3':
                     while True:
@@ -478,7 +481,7 @@ def edit_game_ui(game: GameEntry):
                             game.dll_overrides = ""
                             print("Liste temizlendi.")
                         elif d_sel == 'm':
-                            game.dll_overrides = input("Tam kuralı girin (Örn: dinput8=n,b,dsound=n): ").strip()
+                            game.dll_overrides = input("Tam kuralı girin (Örn: dinput8=n,b;dsound=n): ").strip()
                         elif d_sel.isdigit() and 1 <= int(d_sel) <= len(common_dlls):
                             target_dll = common_dlls[int(d_sel)-1]
                             print(f"\n[{target_dll}] İçin Kural Seçin:")
@@ -495,9 +498,9 @@ def edit_game_ui(game: GameEntry):
                             elif r_sel == '3': rule = "n"
                             elif r_sel == '4': rule = "d"
                             
-                            game.dll_overrides = re.sub(f"{target_dll}=[^, ]*,?", "", game.dll_overrides).strip(", ")
+                            game.dll_overrides = re.sub(f"{target_dll}=[^; ]*;?", "", game.dll_overrides).strip("; ")
                             if rule:
-                                separator = "," if game.dll_overrides else ""
+                                separator = ";" if game.dll_overrides else ""
                                 game.dll_overrides = f"{game.dll_overrides}{separator}{target_dll}={rule}"
                             print(f"[{target_dll}] kuralı güncellendi.")
                 elif sub_ans == '4': game.use_upscaling = not getattr(game, 'use_upscaling', False)
@@ -524,6 +527,10 @@ def edit_game_ui(game: GameEntry):
                 elif sub_ans == '18':
                     game.winetricks = input("Oyun ile başlatılacak kalıcı paketler (Zorunlu değilse boş bırakın): ").strip() or game.winetricks
                 elif sub_ans == '19': game.force_x11 = not game.force_x11
+                elif sub_ans == '20':
+                    from esgo.runners.executor import run_in_game_prefix
+                    print("\n[BİLGİ] Winecfg başlatılıyor...")
+                    run_in_game_prefix(game, "winecfg", config)
                 elif sub_ans == 'q': break
         elif ans == 'q':
             break

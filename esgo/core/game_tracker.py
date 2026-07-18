@@ -113,9 +113,15 @@ def kill_game_by_pid_file(fpath: str) -> int:
                 proc.kill()
                 killed += 1
                 continue
-            if pname in ("wine", "wine64", "wineserver"):
-                proc.kill()
-                killed += 1
+            if pname in ("wine", "wine64", "wineserver") and prefix:
+                try:
+                    penv = proc.environ() or {}
+                    wp = penv.get("WINEPREFIX") or penv.get("STEAM_COMPAT_DATA_PATH")
+                    if wp and os.path.abspath(wp).lower() == os.path.abspath(prefix).lower():
+                        proc.kill()
+                        killed += 1
+                except (psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                    pass
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
 

@@ -1,11 +1,31 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
 import sys
 import argparse
+from typing import Optional, List, Dict
+
 from esgo.core import logger
 from esgo.core.config import load_config
 from esgo.core.library import load_games
 
-def handle_platform_cli(platform_name, plat_instance, args):
+def handle_platform_cli(platform_name: str, plat_instance: object, args: argparse.Namespace) -> None:
+    """
+    Belirtilen oyun platformu için (Epic, GOG vb.) CLI işlemlerini yönetir.
+
+    Bu fonksiyon, gelen argümanlara göre giriş yapma (login), çıkış yapma (logout),
+    oyunları listeleme veya kurulu oyunları içe aktarma işlemlerini ilgili platform
+    sınıfına devreder.
+
+    Args:
+        platform_name (str): İşlem yapılan platformun okunaklı adı (örn: "Epic Games").
+        plat_instance (object): İşlemleri yürütecek platform sınıfının bir örneği (instance).
+        args (argparse.Namespace): Kullanıcının komut satırından girdiği argümanlar.
+
+    Returns:
+        None: Fonksiyon bir değer döndürmez, işlemleri gerçekleştirir ve ekrana çıktı verir.
+    """
     if args.login:
         plat_instance.login()
     elif args.logout:
@@ -34,7 +54,19 @@ def handle_platform_cli(platform_name, plat_instance, args):
             msg += ", --import"
         print(msg)
 
-def main():
+def main() -> None:
+    """
+    ESGO Launcher komut satırı arayüzünün (CLI) ana giriş noktasıdır.
+
+    Bu fonksiyon, argparse kullanarak terminal üzerinden girilen tüm komutları (run, setting, list, vb.)
+    ayrıştırır ve ilgili modüllere yönlendirir. Hiçbir argüman verilmezse etkileşimli ana menüyü başlatır.
+
+    Args:
+        None
+
+    Returns:
+        None: Fonksiyon bir değer döndürmez, gerekirse doğrudan işletim sistemine çıkış yapar (sys.exit).
+    """
     config = load_config() # i18n ve genel ayarları yükle
     
     parser = argparse.ArgumentParser(
