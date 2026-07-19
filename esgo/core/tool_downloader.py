@@ -87,20 +87,23 @@ def download_tool(tool_name: str) -> bool:
             if any(x in name for x in [".sha", ".asc", ".sig", ".txt", ".md"]):
                 continue
 
-            match_arch = False
-            if is_x86 and any(x in name for x in ["x86_64", "amd64", "x64"]):
-                # v3 veya v4 olanları direkt base ile eşleştirebiliriz ama en güvenlisi ilk bulduğu
+            # Önce mimari kontrolü yap - sadece sistemle uyumlu assetleri al
+            if is_x86:
+                if not any(x in name for x in ["x86_64", "amd64", "x64"]):
+                    continue
                 match_arch = True
-            elif is_arm and any(x in name for x in ["arm64", "aarch64"]):
+            elif is_arm:
+                if not any(x in name for x in ["arm64", "aarch64"]):
+                    continue
                 match_arch = True
-            elif name == tool_name or tool_name in name:
-                match_arch = True
+            else:
+                continue
 
             # Butler için özel kontrol
-            if tool_name == "butler" and "linux" in name and "amd64" in name:
-                match_arch = True
+            if tool_name == "butler" and "linux" not in name:
+                continue
 
-            if ("linux" in name or tool_name in name) and match_arch:
+            if "linux" in name or tool_name in name:
                 # Eger ayni anda hem v3 hem base varsa, genis uyumluluk icin v3 haricini tercih et (ilk buldugu)
                 if "v3" in name and not is_arm:
                     # Gelişmiş mimarileri şimdilik pas geçip standart olanı bekleyelim (Eğer isterseniz direkt alabiliriz)

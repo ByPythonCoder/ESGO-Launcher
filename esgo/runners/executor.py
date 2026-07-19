@@ -462,6 +462,22 @@ def launch_game(game: GameEntry, config: EsgoConfig, use_logging: bool = False, 
 
     cmd = _apply_command_wrappers(cmd, game)
 
+    # Winetricks: oyun başlamadan önce gerekli paketleri prefix'e kur
+    if game.winetricks and not dry_run and not is_epic_launch:
+        from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
+        if is_winetricks_available():
+            wt_packages = game.winetricks.split()
+            print(f"[Winetricks] Paketler kuruluyor: {game.winetricks}")
+            prefix_for_wt = env.get("WINEPREFIX") or env.get("STEAM_COMPAT_DATA_PATH") or prefix_path
+            proton_for_wt = proton_path
+            success, msg = run_winetricks(prefix_for_wt, proton_for_wt, packages=wt_packages)
+            if not success:
+                print(f"[UYARI] Winetricks başarısız: {msg}")
+            else:
+                print(f"[Winetricks] Tamamlandı.")
+        else:
+            print(f"[UYARI] winetricks sistemde bulunamadı, paketler atlanıyor.")
+
     env["_ESGO_PREFIX_PATH"] = prefix_path
     env["_ESGO_PROTON_PATH"] = act_proton_path
 
@@ -771,7 +787,7 @@ def _run_process(cmd, env, cwd, log_file, game_name, game_exe, safe_name="", con
             def _drain_output(proc, buf):
                 try:
                     for line in proc.stdout:
-                        buf.append(line)
+                        buf.append(line.decode("utf-8", errors="replace"))
                         if len(buf) > 200:
                             buf.pop(0)
                 except (ValueError, IOError):
@@ -917,17 +933,28 @@ def run_in_installation_prefix(executable_path: str, config: EsgoConfig, dry_run
     if config.prefix_path:
         prefix_path = os.path.join(config.prefix_path, "installation")
 
+    prefix_newly_created = False
     if not os.path.exists(prefix_path):
         if dry_run:
             print(f"[DRY-RUN] Prefix oluşturulacak: {prefix_path}")
         else:
             os.makedirs(prefix_path, exist_ok=True)
+            prefix_newly_created = True
 
     env = os.environ.copy()
     env["WINEPREFIX"] = prefix_path
     env["WINEDEBUG"] = "-all"
     env["WINEESYNC"] = "1"
     env["WINEFSYNC"] = "1"
+
+    # Yeni prefix'i wineboot ile başlat (kernel32.dll ve temel bileşenler için)
+    if prefix_newly_created and not dry_run:
+        wineboot_path = os.path.join(os.path.dirname(soda_wine), "wineboot")
+        if not os.path.exists(wineboot_path):
+            wineboot_path = "wineboot"
+        print("[BİLGİ] Yeni prefix başlatılıyor (wineboot)...")
+        subprocess.run([wineboot_path, "-u"], env=env, capture_output=True, timeout=120)
+        print("[BİLGİ] Prefix hazır.")
 
     cmd = [soda_wine, executable_path]
 
