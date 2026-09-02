@@ -1,49 +1,95 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Global Yapılandırma Yönetimi Modülü.
+
+ESGO Launcher'ın kullanıcı ayarlarını (`~/.config/esgo/config.json`) yükler,
+doğrular, önbelleğe alır ve diske atomik olarak kaydeder.
+"""
+
+import json
 import os
 import sys
-import json
-from dataclasses import dataclass, asdict, fields
-from esgo.core.i18n import set_language
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Optional
+
+from esgo.core import logger
 from esgo.core.file_utils import create_file_backup, safe_json_save
+from esgo.core.i18n import set_language
 
-# Verilerin saklanacağı ana dizin (Linux standartları için ~/.config/esgo)
-CONFIG_DIR = os.path.expanduser("~/.config/esgo")
-CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+# Verilerin saklanacağı ana dizin (Linux XDG: ~/.config/esgo) — pathlib ile
+CONFIG_DIR: str = str(Path.home() / ".config" / "esgo")
+CONFIG_FILE: str = str(Path(CONFIG_DIR) / "config.json")
 
-# Loglar ve geçici dosyalar için ana dizin tespiti
-if getattr(sys, 'frozen', False):
-    BASE_DIR = os.path.dirname(sys.executable)
+# Loglar ve geçici dosyalar için ana dizin tespiti — pathlib ile
+if getattr(sys, "frozen", False):
+    BASE_DIR: str = str(Path(sys.executable).parent)
 else:
-    BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    BASE_DIR: str = str(Path(__file__).resolve().parents[2])
 
-_config_cache: EsgoConfig | None = None
+_config_cache: Optional["EsgoConfig"] = None
+
 
 @dataclass
 class EsgoConfig:
+    """
+    ESGO Launcher'ın global yapılandırma ayarlarını tutan veri sınıfı.
+
+    Attributes:
+        proton_path (str): Global olarak kullanılacak varsayılan Proton/Wine çalıştırıcı yolu.
+        download_path (str): Oyun indirme ve kurulumlarının yapılacağı varsayılan dizin.
+        prefix_path (str): Global varsayılan Wineprefix dizini.
+        language (str): Arayüz dili ('tr' veya 'en').
+        verbose_output (bool): Detaylı konsol çıktısının aktif olup olmadığı.
+        itch_api_key (str): Itch.io entegrasyonu için API anahtarı.
+        launch_method (str): Global başlatma yöntemi ('native' veya 'umu-run').
+    """
+
     proton_path: str = ""
     download_path: str = ""
     prefix_path: str = ""
     language: str = "tr"
     verbose_output: bool = True
     itch_api_key: str = ""
+    launch_method: str = "native"
 
     def get_log_dir(self) -> str:
-        """Log dizinini döndürür. İndirme yolu belirtilmişse içindeki .logs klasörüdür.
-        PyInstaller binary'sinde BASE_DIR read-only olabilir, o zaman ~/.config/esgo/logs'e düşer."""
+        """
+        Log dosyalarının kaydedileceği dizin yolunu döndürür.
+
+        Özel indirme yolu tanımlıysa içindeki `.logs` dizinini, aksi halde
+        temel dizindeki `.logs` veya `~/.config/esgo/logs` dizinini kullanır.
+        Tüm yol birleştirmeleri `pathlib.Path` ile yapılır.
+
+        Returns:
+            str: Log dizininin mutlak dosya yolu.
+        """
         if self.download_path:
-            return os.path.join(self.download_path, ".logs")
-        base_log = os.path.join(BASE_DIR, ".logs")
+            return str(Path(self.download_path) / ".logs")
+        base_log = str(Path(BASE_DIR) / ".logs")
         try:
-            os.makedirs(base_log, exist_ok=True)
-            test_file = os.path.join(base_log, ".write_test")
-            with open(test_file, "w") as f:
-                f.write("")
-            os.remove(test_file)
+            Path(base_log).mkdir(parents=True, exist_ok=True)
+            test_file = str(Path(base_log) / ".write_test")
+            Path(test_file).write_text("", encoding="utf-8")
+            Path(test_file).unlink(missing_ok=True)
             return base_log
         except (OSError, IOError):
-            fallback = os.path.join(os.path.expanduser("~/.config/esgo"), "logs")
+            fallback = str(Path.home() / ".config" / "esgo" / "logs")
             return fallback
 
+
 def load_config() -> EsgoConfig:
+    """
+    Kullanıcı konfigürasyon dosyasını (`config.json`) yükler ve ayrıştırır.
+
+    Dosya mevcut değilse veya bozuksa varsayılan ayarlarla yeni bir `EsgoConfig` nesnesi döndürür.
+    Yüklenen ayarlar bellek içi önbellekte (`_config_cache`) saklanır.
+
+    Returns:
+        EsgoConfig: Yüklenen veya varsayılan konfigürasyon nesnesi.
+    """
     global _config_cache
     if _config_cache is not None:
         return _config_cache
@@ -53,7 +99,7 @@ def load_config() -> EsgoConfig:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, dict):
-                raise ValueError("Config kök verisi JSON nesnesi olmalı.")
+                raise ValueError("Config kök verisi JSON nesnesi olmalıdır.")
             known_fields = {field.name for field in fields(EsgoConfig)}
             filtered = {k: v for k, v in data.items() if k in known_fields}
             config = EsgoConfig(**filtered)
@@ -61,18 +107,39 @@ def load_config() -> EsgoConfig:
             _config_cache = config
             return config
         except json.JSONDecodeError as e:
+            logger.warning(f"Config dosyasi bozuk JSON iceriyor: {e}. Varsayilanlar yukleniyor.")
             print(f"[UYARI] Config dosyası bozuk JSON içeriyor: {e}. Varsayılanlar yükleniyor.")
         except Exception as e:
+            logger.warning(f"Config dosyasi okunamadi: {e}. Varsayilanlar yukleniyor.")
             print(f"[UYARI] Config dosyası okunamadı: {e}. Varsayılanlar yükleniyor.")
+
     _config_cache = EsgoConfig()
+    set_language(_config_cache.language)
     return _config_cache
 
-def save_config(config: EsgoConfig):
+
+def save_config(config: EsgoConfig) -> bool:
+    """
+    Belirtilen yapılandırma nesnesini atomik olarak `config.json` dosyasına kaydeder.
+
+    Kayıttan önce eski dosyanın yedeğini alır ve önbelleği günceller.
+
+    Args:
+        config (EsgoConfig): Kaydedilecek yapılandırma nesnesi.
+
+    Returns:
+        bool: Kayıt başarılıysa True, hata durumunda False.
+    """
     global _config_cache
     try:
         create_file_backup(CONFIG_FILE)
         safe_json_save(CONFIG_FILE, asdict(config))
         _config_cache = config
+        logger.info(f"Ayarlar basariyla kaydedildi: {CONFIG_FILE}")
         print(f"[BİLGİ] Ayarlar başarıyla kaydedildi: {CONFIG_FILE}")
+        return True
     except Exception as e:
+        logger.error(f"Ayarlar kaydedilemedi ({CONFIG_FILE}): {e}")
         print(f"[HATA] Ayarlar kaydedilemedi: {e}")
+        return False
+

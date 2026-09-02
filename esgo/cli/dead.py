@@ -1,16 +1,34 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Sistem Sıfırlama ve Tam Temizlik Modülü (`dead`).
+
+ESGO Launcher yapılandırma dizini (`~/.config/esgo`), indirilen ikili araçlar (`~/.local/share/esgo/bin`),
+log dosyaları ve masaüstü kısayollarını (`.desktop`) güvenli onay mekanizmasıyla temizler.
+"""
+
+import glob
 import os
 import shutil
-import glob
+from pathlib import Path
+from typing import List
 
 from esgo.core import logger
-from esgo.core.config import CONFIG_DIR, load_config, save_config
-from esgo.core.library import GAMES_FILE
+from esgo.core.config import CONFIG_DIR, load_config
 from esgo.core.tool_manager import USER_BIN_DIR as TOOLS_DIR
-from esgo.core.stats import get_stats_file
-from esgo.core.presets_manager import get_presets_file
 
 
 def _size_label(path: str) -> str:
+    """
+    Belirtilen dosya veya klasörün toplam disk boyutunu insan tarafından okunabilir biçimde döndürür.
+
+    Args:
+        path (str): Boyutu hesaplanacak dosya veya dizin yolu.
+
+    Returns:
+        str: Boyut etiketi (örn: '12.4 MB', '450 KB', 'B').
+    """
     try:
         total = 0
         if os.path.isfile(path):
@@ -18,24 +36,33 @@ def _size_label(path: str) -> str:
         elif os.path.isdir(path):
             for dirpath, _, filenames in os.walk(path):
                 for f in filenames:
-                    fp = os.path.join(dirpath, f)
+                    fp = str(Path(dirpath) / f)
                     try:
                         total += os.path.getsize(fp)
-                    except OSError:
-                        pass
+                    except OSError as e:
+                        logger.debug(f"Boyut okunamadi ({fp}): {e}")
         if total < 1024:
             return f"{total} B"
         elif total < 1024**2:
             return f"{total/1024:.1f} KB"
         else:
             return f"{total/1024**2:.1f} MB"
-    except OSError:
+    except OSError as e:
+        logger.debug(f"Boyut hesaplama hatasi ({path}): {e}")
         return "?"
 
 
-def _collect_targets(include_games: bool = False) -> dict:
-    targets = {}
+def _collect_targets(include_games: bool = False) -> dict[str, object]:
+    """
+    Sıfırlama işleminde silinecek hedef yolları toplar.
 
+    Args:
+        include_games (bool, optional): Oyun indirme ve prefix klasörlerinin dahil edilip edilmeyeceği.
+
+    Returns:
+        dict[str, object]: Hedef açıklaması -> Yol eşlemesi (str veya list[str] değerleri).
+    """
+    targets: dict[str, object] = {}
     config = load_config()
 
     esgo_config_dir = CONFIG_DIR
@@ -48,21 +75,21 @@ def _collect_targets(include_games: bool = False) -> dict:
 
     log_dirs = set()
     if config.download_path:
-        lp = os.path.join(config.download_path, ".logs")
+        lp = str(Path(config.download_path) / ".logs")
         if os.path.isdir(lp):
             log_dirs.add(lp)
-    base_log = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".logs")
+    base_log = str(Path(__file__).resolve().parents[1] / ".logs")
     if os.path.isdir(base_log):
         log_dirs.add(os.path.abspath(base_log))
-    fallback_log = os.path.join(os.path.expanduser("~/.config/esgo"), "logs")
+    fallback_log = str(Path.home() / ".config" / "esgo" / "logs")
     if os.path.isdir(fallback_log):
         log_dirs.add(os.path.abspath(fallback_log))
     for ld in sorted(log_dirs):
-        targets[f"Log klasoru ({os.path.basename(ld)})"] = ld
+        targets[f"Log klasoru ({Path(ld).name})"] = ld
 
-    shortcuts = glob.glob(os.path.expanduser("~/.local/share/applications/esgo_*.desktop"))
+    shortcuts = glob.glob(str(Path.home() / ".local" / "share" / "applications" / "esgo_*.desktop"))
     if shortcuts:
-        targets["Masaustu kisayollari"] = os.path.commonpath(shortcuts) if len(shortcuts) > 1 else shortcuts[0]
+        targets["Masaustu kisayollari"] = os.path.commonpath(shortcuts) if len(shortcuts) > 1 else shortcuts[0]  # pathlib ile uyumlu, ortak atayı korur
         targets["_shortcuts_list"] = shortcuts
 
     if include_games:
@@ -75,6 +102,17 @@ def _collect_targets(include_games: bool = False) -> dict:
 
 
 def _delete_item(label: str, path: str, dry_run: bool = False) -> bool:
+    """
+    Belirtilen hedef dosya veya klasörü siler.
+
+    Args:
+        label (str): Hedefin kullanıcı dostu adı.
+        path (str): Silinecek mutlak yol.
+        dry_run (bool, optional): Önizleme modu.
+
+    Returns:
+        bool: Silme başarılıysa True, aksi halde False.
+    """
     if not os.path.exists(path):
         return False
     if dry_run:
@@ -92,12 +130,19 @@ def _delete_item(label: str, path: str, dry_run: bool = False) -> bool:
         return False
 
 
-def run_dead(force: bool = False, include_games: bool = False):
+def run_dead(force: bool = False, include_games: bool = False) -> None:
+    """
+    ESGO Launcher temizlik ve sıfırlama sürecini başlatır.
+
+    Args:
+        force (bool, optional): Onay sormadan zorla temizleme bayrağı.
+        include_games (bool, optional): Oyun kütüphanesini ve prefix'leri de silme bayrağı.
+    """
     logger.warning("ESGO temizlik (dead) baslatildi.")
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("  !!  ESGO TAMAMEN TEMIZLENECEK  !!")
-    print("="*60)
+    print("=" * 60)
     print()
     print("Asagidakiler silinecek:")
 
@@ -107,7 +152,7 @@ def run_dead(force: bool = False, include_games: bool = False):
         print(f"  {_size_label(path):>8}  {label}")
         print(f"              {path}")
 
-    extra = targets.get("_shortcuts_list", [])
+    extra: List[str] = targets.get("_shortcuts_list", [])
     if extra:
         print(f"              ({len(extra)} dosya)")
 
@@ -130,9 +175,10 @@ def run_dead(force: bool = False, include_games: bool = False):
     for sp in extra:
         try:
             os.remove(sp)
-        except OSError:
-            pass
+        except OSError as e:
+            logger.debug(f"Kısayol silinemedi ({sp}): {e}")
 
     print("\n[BAŞARILI] ESGO verileri temizlendi.")
     print("  Yeniden baslamak icin: python3 esgo_cli.py")
     logger.info("ESGO temizlik tamamlandi.")
+

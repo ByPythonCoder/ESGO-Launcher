@@ -1,5 +1,16 @@
-TRANSLATIONS = {
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Çeviri Sözlükleri Modülü.
+
+ESGO Launcher'ın desteklediği Türkçe ('tr') ve İngilizce ('en') dillerine ait
+tüm menü metinleri, hata mesajları, ipuçları ve durum bildirimlerini içerir.
+"""
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
     "tr": {
+
         "menu_main_title": "ESGO Launcher",
         "menu_installed_games": "Yüklü Oyunlar",
         "menu_platform_mgmt": "Platform Yönetimi",
@@ -214,6 +225,16 @@ TRANSLATIONS = {
         "gog_fetching_library": "GOG kütüphanesi çekiliyor...",
         "gog_download_started": "[GOG] '{title}' indirme işlemi gogdl ile başlatılıyor...",
         "gog_exe_missing": "GOG oyunu indirildi ama EXE bulunamadı, manuel eklemeniz gerekebilir.",
+        "settings_launch_method": "Başlatma Sistemi",
+        "settings_launch_method_native": "Native Proton",
+        "settings_launch_method_umurun": "umu-run",
+        "settings_launch_method_prompt": "Başlatma sistemini seçin:",
+        "settings_launch_method_changed": "Başlatma sistemi '{method}' olarak değiştirildi.",
+        "settings_launch_method_native_desc": "Proton'u doğrudan çalıştırır (daha hızlı, daha az izolasyon)",
+        "settings_launch_method_umurun_desc": "umu-run ile Steam Linux Runtime konteynırında çalıştırır (daha izole)",
+        "settings_umurun_not_found": "umu-run bulunamadı! Lütfen sisteminize kurun: https://github.com/Open-Wine-Components/umu-launcher",
+        "game_launch_method": "Başlatma Sistemi",
+        "game_launch_method_global": "Genel Ayarı Kullan",
     },
     "en": {
         "menu_main_title": "ESGO Launcher",
@@ -430,5 +451,15 @@ TRANSLATIONS = {
         "gog_fetching_library": "Fetching GOG library...",
         "gog_download_started": "[GOG] '{title}' download is starting with gogdl...",
         "gog_exe_missing": "GOG game was downloaded, but no EXE was found. You may need to add it manually.",
+        "settings_launch_method": "Launch System",
+        "settings_launch_method_native": "Native Proton",
+        "settings_launch_method_umurun": "umu-run",
+        "settings_launch_method_prompt": "Select launch system:",
+        "settings_launch_method_changed": "Launch system changed to '{method}'.",
+        "settings_launch_method_native_desc": "Runs Proton directly (faster, less isolation)",
+        "settings_launch_method_umurun_desc": "Runs inside Steam Linux Runtime container via umu-run (more isolated)",
+        "settings_umurun_not_found": "umu-run not found! Please install it: https://github.com/Open-Wine-Components/umu-launcher",
+        "game_launch_method": "Launch System",
+        "game_launch_method_global": "Use Global Setting",
     }
 }

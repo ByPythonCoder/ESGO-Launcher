@@ -1,15 +1,36 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Sistem Tanılama ve Sağlık Kontrolü Modülü (`doctor`).
+
+Yapılandırma dosyaları, oyun kütüphanesi, yedekler, harici araçlar (`legendary`, `nile`,
+`butler`, `gogdl`), kurulu Proton/Wine sürümleri ve sistem yardımcılarını (`gamescope`, `firejail`, `winetricks`)
+denetleyerek sağlık raporu sunar.
+"""
+
 import json
 import os
+from pathlib import Path
 import shutil
+from typing import Type
 
 from esgo.core import logger
-from esgo.core.config import CONFIG_DIR, CONFIG_FILE, load_config
+from esgo.core.config import CONFIG_DIR, CONFIG_FILE, EsgoConfig, load_config
 from esgo.core.library import GAMES_FILE, load_games
 from esgo.core.tool_manager import get_tool_path
 from esgo.runners.proton_finder import get_installed_protons
 
 
-def _status(ok: bool, label: str, detail: str = ""):
+def _status(ok: bool, label: str, detail: str = "") -> None:
+    """
+    Durum kontrol sonucunu konsola biçimlendirilmiş olarak yazdırır.
+
+    Args:
+        ok (bool): Kontrolün başarılı olup olmadığı.
+        label (str): Kontrol edilen bileşenin adı.
+        detail (str, optional): Ek açıklama veya dosya yolu.
+    """
     mark = "OK" if ok else "UYARI"
     line = f"[{mark}] {label}"
     if detail:
@@ -17,7 +38,18 @@ def _status(ok: bool, label: str, detail: str = ""):
     print(line)
 
 
-def _check_json_file(label: str, path: str, expected_type: type):
+def _check_json_file(label: str, path: str, expected_type: Type[object]) -> bool:
+    """
+    Belirtilen JSON dosyasının varlığını ve veri tipini doğrular.
+
+    Args:
+        label (str): Dosya etiketi.
+        path (str): Doğrulanacak dosya yolu.
+        expected_type (Type[object]): Beklenen veri tipi (örn: dict veya list).
+
+    Returns:
+        bool: Dosya geçerliyse True, aksi halde False.
+    """
     if not os.path.exists(path):
         _status(False, label, f"bulunamadı ({path})")
         return False
@@ -37,7 +69,17 @@ def _check_json_file(label: str, path: str, expected_type: type):
     return False
 
 
-def _check_tool(tool_name: str, required: bool = True):
+def _check_tool(tool_name: str, required: bool = True) -> bool:
+    """
+    Gerekli veya opsiyonel harici aracın yolunu kontrol eder.
+
+    Args:
+        tool_name (str): Kontrol edilecek araç adı.
+        required (bool, optional): Zorunlu araç olup olmadığı.
+
+    Returns:
+        bool: Araç mevcutsa True, aksi halde False.
+    """
     path = get_tool_path(tool_name)
     if path:
         _status(True, tool_name, path)
@@ -48,7 +90,17 @@ def _check_tool(tool_name: str, required: bool = True):
     return False
 
 
-def _check_optional_system_tool(tool_name: str, description: str):
+def _check_optional_system_tool(tool_name: str, description: str) -> bool:
+    """
+    Sistem PATH'inde opsiyonel bir komutun bulunup bulunmadığını kontrol eder.
+
+    Args:
+        tool_name (str): Komut adı.
+        description (str): Aracın işlev açıklaması.
+
+    Returns:
+        bool: Sistemde mevcutsa True, aksi halde False.
+    """
     path = shutil.which(tool_name)
     if path:
         _status(True, f"{tool_name} ({description})", path)
@@ -58,7 +110,16 @@ def _check_optional_system_tool(tool_name: str, description: str):
     return False
 
 
-def _check_configured_proton(config):
+def _check_configured_proton(config: EsgoConfig) -> bool:
+    """
+    Yapılandırmada seçili varsayılan Proton/Wine yolunu kontrol eder.
+
+    Args:
+        config (EsgoConfig): ESGO yapılandırma nesnesi.
+
+    Returns:
+        bool: Geçerli çalıştırıcı varsa True, aksi halde False.
+    """
     proton_path = (config.proton_path or "").strip(" \n\r\t\"'")
     if not proton_path:
         _status(False, "Varsayılan Proton/Wine", "ayar seçilmemiş")
@@ -66,10 +127,10 @@ def _check_configured_proton(config):
 
     if os.path.isdir(proton_path):
         candidates = [
-            os.path.join(proton_path, "proton"),
-            os.path.join(proton_path, "wine"),
-            os.path.join(proton_path, "files", "bin", "wine"),
-            os.path.join(proton_path, "bin", "wine"),
+            str(Path(proton_path) / "proton"),
+            str(Path(proton_path) / "wine"),
+            str(Path(proton_path) / "files" / "bin" / "wine"),
+            str(Path(proton_path) / "bin" / "wine"),
         ]
         executable = next((p for p in candidates if os.path.isfile(p) and os.access(p, os.X_OK)), "")
     else:
@@ -83,8 +144,11 @@ def _check_configured_proton(config):
     return False
 
 
-def _check_backups():
-    backup_dir = os.path.join(CONFIG_DIR, "backups")
+def _check_backups() -> None:
+    """
+    Yedekleme klasörünün durumunu ve mevcut yedek dosyalarını denetler.
+    """
+    backup_dir = str(Path(CONFIG_DIR) / "backups")
     if not os.path.isdir(backup_dir):
         _status(False, "Yedek dizini", f"henüz oluşturulmamış ({backup_dir})")
         return
@@ -96,8 +160,10 @@ def _check_backups():
     _status(True, "Oyun kütüphanesi yedekleri", str(len(game_backups)))
 
 
-def run_doctor():
-    """ESGO kurulumunu ve sık kullanılan dış araçları hızlıca kontrol eder."""
+def run_doctor() -> None:
+    """
+    ESGO kurulumunu, konfigürasyonu ve dış bağımlılıkları denetleyip ekrana özet rapor basar.
+    """
     logger.info("Doctor calistiriliyor.")
     print("\n=== ESGO Doctor ===")
 
@@ -141,3 +207,4 @@ def run_doctor():
         _status(False, "Varsayılan prefix yolu", "ayar boş")
 
     print("\n[BİTTİ] Doctor kontrolü tamamlandı.")
+

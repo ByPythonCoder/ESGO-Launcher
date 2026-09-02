@@ -1,20 +1,53 @@
-import os
-import json
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Oyun Süreç ve PID/SID İzleme Modülü.
+
+Başlatılan oyunların PID ve SID (Session ID) bilgilerini `~/.config/esgo/active/*.pid.json`
+dosyalarında tutarak çalışan ve yetim (orphan) kalan süreçlerin güvenle taranmasını ve sonlandırılmasını sağlar.
+"""
+
 import datetime
-import psutil
+import json
+import os
+from pathlib import Path
+from typing import Optional
+
+import psutil  # type: ignore[import-untyped]
+
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
 
-ACTIVE_DIR = os.path.expanduser("~/.config/esgo/active")
+ACTIVE_DIR: str = os.path.expanduser("~/.config/esgo/active")
 
 
 def _path(safe_name: str) -> str:
-    return os.path.join(ACTIVE_DIR, f"{safe_name}.pid.json")
+    """
+    Güvenli oyun adı için PID meta veri dosyası yolunu üretir.
+
+    Args:
+        safe_name (str): Alfanümerik güvenli oyun adı.
+
+    Returns:
+        str: PID dosyasının mutlak yolu.
+    """
+    return str(Path(ACTIVE_DIR) / f"{safe_name}.pid.json")
 
 
-def write_pid_file(name: str, safe_name: str, exe: str, prefix: str, sid: int):
+def write_pid_file(name: str, safe_name: str, exe: str, prefix: str, sid: int) -> None:
+    """
+    Başlatılan bir oyun için PID/SID bilgilerini JSON olarak diske yazar.
+
+    Args:
+        name (str): Oyunun kullanıcıya gösterilen adı.
+        safe_name (str): Güvenli dosya adı formatındaki oyun adı.
+        exe (str): Çalıştırılan dosyanın yolu.
+        prefix (str): Kullanılan Wineprefix veya Steam compat data yolu.
+        sid (int): Oyun oturumunun Session ID (SID) değeri.
+    """
     os.makedirs(ACTIVE_DIR, exist_ok=True)
-    data = {
+    data: dict[str, object] = {
         "name": name,
         "exe": exe,
         "prefix": prefix,
@@ -23,66 +56,105 @@ def write_pid_file(name: str, safe_name: str, exe: str, prefix: str, sid: int):
         "started_at": datetime.datetime.now().isoformat(),
     }
     safe_json_save(_path(safe_name), data, indent=2)
+    logger.debug(f"PID dosyasi olusturuldu: {_path(safe_name)} (SID: {sid})")
 
 
-def remove_pid_file(safe_name: str):
+def remove_pid_file(safe_name: str) -> None:
+    """
+    Oyun kapandığında PID meta veri dosyasını temizler.
+
+    Args:
+        safe_name (str): Güvenli dosya adı formatındaki oyun adı.
+    """
     path = _path(safe_name)
     try:
         if os.path.exists(path):
             os.remove(path)
+            logger.debug(f"PID dosyasi silindi: {path}")
     except OSError as e:
-        logger.warning(f"PID dosyasi silinemedi: {path} — {e}")
+        logger.warning(f"PID dosyasi silinemedi ({path}): {e}")
 
 
-def list_active_games() -> list[dict]:
-    games = []
+def list_active_games() -> list[dict[str, object]]:
+    """
+    Halen çalışan veya yetim kalmış oyun süreçlerini tespit eder ve listeler.
+
+    Returns:
+        list[dict[str, object]]: Aktif oyunların meta veri sözlükleri listesi.
+            Her sözlük JSON-benzeri `object` değerleri içerir (str/int/bool).
+    """
+    games: list[dict[str, object]] = []
     if not os.path.isdir(ACTIVE_DIR):
         return games
+
     for fname in os.listdir(ACTIVE_DIR):
         if not fname.endswith(".pid.json"):
             continue
-        fpath = os.path.join(ACTIVE_DIR, fname)
+        fpath = str(Path(ACTIVE_DIR) / fname)
         try:
-            with open(fpath) as f:
-                data = json.load(f)
+            with open(fpath, "r", encoding="utf-8") as f:
+                data: dict[str, object] = json.load(f)
             data["pid_file"] = fpath
-            launcher_pid = data.get("launcher_pid", 0)
+            launcher_pid = int(data.get("launcher_pid", 0))
             data["orphan"] = launcher_pid > 0 and not psutil.pid_exists(launcher_pid)
 
-            sid = data.get("sid", 0)
+            sid = int(data.get("sid", 0))
             data["alive"] = _sid_has_processes(sid) if sid else False
 
             games.append(data)
-        except Exception:
-            pass
+        except json.JSONDecodeError as e:
+            logger.warning(f"Bozuk PID dosyasi ({fpath}): {e}")
+        except Exception as e:
+            logger.warning(f"PID dosyasi okunamadi ({fpath}): {e}")
+
     return games
 
 
 def _sid_has_processes(sid: int) -> bool:
+    """
+    Belirtilen SID altında canlı (zombi olmayan) süreçlerin olup olmadığını kontrol eder.
+
+    Args:
+        sid (int): Kontrol edilecek Session ID.
+
+    Returns:
+        bool: SID altında aktif süreç varsa True, aksi halde False.
+    """
     for proc in psutil.process_iter(["pid", "status"]):
         try:
             if proc.status() == psutil.STATUS_ZOMBIE:
                 continue
             if os.getsid(proc.pid) == sid:
                 return True
-        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-            pass
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError) as e:
+            logger.debug(f"SID kontrolunde surec erisilemedi: {e}")
     return False
 
 
 def kill_game_by_pid_file(fpath: str) -> int:
+    """
+    Belirtilen PID dosyasına ait oyunun tüm süreçlerini ve alt Wine süreçlerini güvenle sonlandırır.
+
+    Yalnızca hedef oyunun SID'sine, çalıştırılabilir dosyasına ve Wineprefix yoluna eşleşen süreçler öldürülür.
+
+    Args:
+        fpath (str): Hedef oyunun PID dosya yolu.
+
+    Returns:
+        int: Sonlandırılan süreç sayısı.
+    """
     try:
-        with open(fpath) as f:
-            data = json.load(f)
-    except Exception:
+        with open(fpath, "r", encoding="utf-8") as f:
+            data: dict[str, object] = json.load(f)
+    except Exception as e:
+        logger.warning(f"Kill icin PID dosyasi okunamadi ({fpath}): {e}")
         return 0
 
-    sid = data.get("sid", 0)
-    exe = data.get("exe", "")
-    prefix = data.get("prefix", "")
+    sid = int(data.get("sid", 0))
+    exe = str(data.get("exe", ""))
+    prefix = str(data.get("prefix", ""))
     killed = 0
-
-    killed_pids = set()
+    killed_pids: set[int] = set()
 
     if sid:
         for proc in psutil.process_iter(["pid", "status"]):
@@ -93,8 +165,8 @@ def kill_game_by_pid_file(fpath: str) -> int:
                     proc.kill()
                     killed_pids.add(proc.pid)
                     killed += 1
-            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-                pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError) as e:
+                logger.debug(f"SID bazli kill atlandi: {e}")
 
     for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
@@ -120,14 +192,16 @@ def kill_game_by_pid_file(fpath: str) -> int:
                     if wp and os.path.abspath(wp).lower() == os.path.abspath(prefix).lower():
                         proc.kill()
                         killed += 1
-                except (psutil.AccessDenied, psutil.ZombieProcess, OSError):
-                    pass
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+                except (psutil.AccessDenied, psutil.ZombieProcess, OSError) as env_err:
+                    logger.debug(f"Wine process env okunamadi: {env_err}")
+        except (psutil.NoSuchProcess, psutil.AccessDenied) as proc_err:
+            logger.debug(f"Process kill taramasinda atlandi: {proc_err}")
 
     try:
         os.remove(fpath)
-    except OSError:
-        pass
+        logger.info(f"Oyun sonlandirildi ve PID dosyasi silindi: {fpath} ({killed} surec)")
+    except OSError as e:
+        logger.warning(f"PID dosyasi silinemedi ({fpath}): {e}")
 
     return killed
+

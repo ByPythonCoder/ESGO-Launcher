@@ -1,55 +1,97 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+GOG Platform Entegrasyonu Modülü.
+
+`gogdl` CLI aracı ve GOG Web API'leri üzerinden kullanıcı kütüphanesini çekme,
+oturum yönetimi (OAuth token & refresh token), indirme ve kurulu oyunları otomatik içe aktarma işlemlerini yürütür.
+"""
+
 import json
 import os
-import subprocess
+from pathlib import Path
 import re
+import subprocess
 import time
-import urllib.request
-import urllib.parse
 import urllib.error
-from esgo.platforms.base import BasePlatform
-from esgo.core.tool_manager import get_tool_path
+import urllib.parse
+import urllib.request
+from typing import List, Optional, Set
+
 from esgo.core import logger
 from esgo.core.config import CONFIG_DIR, load_config
 from esgo.core.file_utils import safe_json_save
 from esgo.core.i18n import _t
+from esgo.core.tool_manager import get_tool_path
+from esgo.platforms.base import BasePlatform
 
-GOGDL_CLIENT_ID = os.environ.get("ESGO_GOG_CLIENT_ID", "46899977096215655")
-GOGDL_CLIENT_SECRET = os.environ.get("ESGO_GOG_CLIENT_SECRET", "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9")
+GOGDL_CLIENT_ID: str = os.environ.get("ESGO_GOG_CLIENT_ID", "46899977096215655")
+GOGDL_CLIENT_SECRET: str = os.environ.get(
+    "ESGO_GOG_CLIENT_SECRET",
+    "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9",
+)
 
 
 class GogPlatform(BasePlatform):
-    def __init__(self):
-        self.bin_path = get_tool_path("gogdl")
-        self.auth_file = os.path.join(CONFIG_DIR, "gog_auth.json")
+    """
+    GOG platformu için gogdl CLI ve REST API adaptör sınıfı.
+    """
 
-    def _get_token_data(self) -> dict:
-        """Auth dosyasından gogdl'nin yazdığı nested formatta token verilerini çeker."""
+    def __init__(self) -> None:
+        """
+        GogPlatform örneğini başlatır ve kimlik doğrulama dosyası yolunu yapılandırır.
+        """
+        self.bin_path: str = get_tool_path("gogdl")
+        self.auth_file: str = str(Path(CONFIG_DIR) / "gog_auth.json")
+
+    def _get_token_data(self) -> dict[str, object]:
+        """
+        Kimlik doğrulama dosyasından gogdl ile uyumlu token verilerini okur.
+
+        Returns:
+            dict[str, object]: Token ve kullanıcı oturum verileri.
+        """
         if not os.path.exists(self.auth_file):
             return {}
         try:
             with open(self.auth_file, "r", encoding="utf-8") as f:
-                root = json.load(f)
-            if GOGDL_CLIENT_ID in root:
+                root: dict[str, object] = json.load(f)
+            if GOGDL_CLIENT_ID in root and isinstance(root[GOGDL_CLIENT_ID], dict):
                 return root[GOGDL_CLIENT_ID]
             return root
-        except Exception:
+        except Exception as e:
+            logger.debug(f"GOG token dosyasi okunamadi: {e}")
             return {}
 
-    def _save_token_data(self, data: dict) -> None:
-        """Token verilerini gogdl ile uyumlu formatta kaydeder."""
+    def _save_token_data(self, data: dict[str, object]) -> None:
+        """
+        Token verilerini gogdl ile uyumlu biçimde diske atomik kaydeder.
+
+        Args:
+            data (dict[str, object]): Kaydedilecek token verileri.
+        """
+        root: dict[str, object] = {}
         if os.path.exists(self.auth_file):
             try:
                 with open(self.auth_file, "r", encoding="utf-8") as f:
-                    root = json.load(f)
-            except Exception:
+                    loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        root = loaded
+            except Exception as e:
+                logger.debug(f"Eski GOG auth dosyasi okunamadi, yeni olusturuluyor: {e}")
                 root = {}
-        else:
-            root = {}
+
         root[GOGDL_CLIENT_ID] = data
         safe_json_save(self.auth_file, root)
 
     def _refresh_token_if_needed(self) -> str:
-        """Token dosyasındaki refresh token ile access token'ı yeniler ve döndürür."""
+        """
+        Mevcut refresh_token'ı kullanarak yeni bir access_token alır ve kaydeder.
+
+        Returns:
+            str: Yenilenen access_token veya başarısız olursa boş string.
+        """
         token_data = self._get_token_data()
         refresh_token = token_data.get("refresh_token")
         if not refresh_token:
@@ -75,10 +117,16 @@ class GogPlatform(BasePlatform):
             new_data["loginTime"] = time.time()
             token_data.update(new_data)
             self._save_token_data(token_data)
-            return new_data["access_token"]
+            return str(new_data["access_token"])
         return ""
 
     def is_authenticated(self) -> bool:
+        """
+        Kullanıcının GOG hesabında geçerli bir oturumu olup olmadığını kontrol eder.
+
+        Returns:
+            bool: Oturum geçerliyse True, aksi halde False.
+        """
         if not self.bin_path:
             return False
         token_data = self._get_token_data()
@@ -98,27 +146,34 @@ class GogPlatform(BasePlatform):
             if he.code == 401:
                 new_token = self._refresh_token_if_needed()
                 return bool(new_token)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"GOG is_authenticated kontrol hatasi: {e}")
         return False
 
     def login(self) -> None:
+        """
+        Kullanıcıdan GOG OAuth authorization kodunu alarak oturum açma işlemini tamamlar.
+        """
         if not self.bin_path:
             print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
             return
 
         print(f"\n--- {_t('gog_login_title')} ---")
-        login_url = f"https://login.gog.com/auth?client_id={GOGDL_CLIENT_ID}&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=default"
-        print(_t('gog_login_step1'))
+        login_url = (
+            f"https://login.gog.com/auth?client_id={GOGDL_CLIENT_ID}"
+            f"&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient"
+            f"&response_type=code&layout=default"
+        )
+        print(_t("gog_login_step1"))
         print(f"   {login_url}\n")
-        print(_t('gog_login_step2'))
-        print(_t('gog_login_step2b'))
-        
+        print(_t("gog_login_step2"))
+        print(_t("gog_login_step2b"))
+
         entered = input(f"\n{_t('gog_code_prompt')}: ").strip()
         if not entered:
             print(f"[{_t('cancel')}] {_t('login_cancelled')}")
             return
-            
+
         code = entered
         if "code=" in entered:
             try:
@@ -126,32 +181,45 @@ class GogPlatform(BasePlatform):
                 queries = urllib.parse.parse_qs(parsed.query)
                 if "code" in queries:
                     code = queries["code"][0]
-            except Exception:
-                pass
-                
+            except Exception as e:
+                logger.debug(f"GOG kod parse hatasi: {e}")
+
         print(f"\n{_t('gog_verifying_login')}")
         cmd = [self.bin_path, "--auth-config-path", self.auth_file, "auth", "--code", code]
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
             if res.returncode == 0:
                 print(f"[{_t('success')}] {_t('gog_login_success')}")
+                logger.info("GOG giris basarili.")
             else:
                 print(f"[{_t('error')}] {_t('gog_login_failed').format(output=res.stderr or res.stdout)}")
         except Exception as e:
             print(f"[{_t('error')}] {_t('gog_login_error').format(error=e)}")
+            logger.error(f"GOG login hatasi: {e}")
 
     def logout(self) -> None:
+        """
+        GOG oturumunu sonlandırır ve yerel auth dosyasını siler.
+        """
         print(f"\n--- {_t('gog_logout_title')} ---")
         if os.path.exists(self.auth_file):
             try:
                 os.remove(self.auth_file)
                 print(f"[{_t('success')}] {_t('gog_logout_success')}")
+                logger.info("GOG oturumu kapatildi.")
             except Exception as e:
                 print(f"[{_t('error')}] {_t('gog_logout_failed').format(error=e)}")
+                logger.error(f"GOG logout hatasi: {e}")
         else:
             print(f"[{_t('info')}] {_t('gog_no_session')}")
 
-    def get_games(self) -> list[dict]:
+    def get_games(self) -> List[dict[str, object]]:
+        """
+        GOG API üzerinden kullanıcının sahip olduğu tüm oyunları sayfalayarak çeker.
+
+        Returns:
+            List[dict[str, object]]: Oyunların app_name ve title bilgilerini içeren liste.
+        """
         if not self.bin_path:
             return []
 
@@ -160,13 +228,13 @@ class GogPlatform(BasePlatform):
 
         if not access_token:
             access_token = self._refresh_token_if_needed()
-            
+
         if not access_token:
             print(f"[{_t('error')}] {_t('gog_invalid_session')}")
             return []
-            
+
         print(f"\n{_t('gog_fetching_library')}")
-        games = []
+        games: List[dict[str, object]] = []
         page = 1
         while True:
             url = f"https://embed.gog.com/account/getFilteredProducts?mediaType=1&page={page}"
@@ -175,7 +243,7 @@ class GogPlatform(BasePlatform):
             req.add_header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
             try:
                 with urllib.request.urlopen(req, timeout=15) as res:
-                    data = json.loads(res.read().decode("utf-8"))
+                    data: dict[str, object] = json.loads(res.read().decode("utf-8"))
             except urllib.error.HTTPError as he:
                 if he.code == 401:
                     access_token = self._refresh_token_if_needed()
@@ -187,22 +255,28 @@ class GogPlatform(BasePlatform):
             except Exception as e:
                 logger.error(f"GOG kütüphanesi çekme hatası (Sayfa {page}): {e}")
                 break
-                
+
             products = data.get("products", [])
             if not products:
                 break
             for p in products:
-                title = p.get("title")
-                app_name = str(p.get("id"))
+                title = str(p.get("title", ""))
+                app_name = str(p.get("id", ""))
                 games.append({"app_name": app_name, "title": title})
-            total_pages = data.get("totalPages", 1)
+            total_pages = int(data.get("totalPages", 1))
             if page >= total_pages:
                 break
             page += 1
-                
+
         return sorted(games, key=lambda x: x["title"].lower())
 
-    def _candidate_install_dirs(self) -> list[str]:
+    def _candidate_install_dirs(self) -> List[str]:
+        """
+        GOG oyunlarının kurulu olabileceği varsayılan sistem dizinlerini tarar.
+
+        Returns:
+            List[str]: Aday dizin yollarının listesi.
+        """
         config = load_config()
         roots = [
             config.download_path,
@@ -210,14 +284,14 @@ class GogPlatform(BasePlatform):
             os.path.expanduser("~/Games/GOG"),
             os.path.expanduser("~/GOG Games"),
         ]
-        candidates = []
-        seen = set()
+        candidates: List[str] = []
+        seen: Set[str] = set()
 
         for root in roots:
             if not root or not os.path.isdir(root):
                 continue
             for entry in os.listdir(root):
-                path = os.path.realpath(os.path.join(root, entry))
+                path = os.path.realpath(str(Path(root) / entry))
                 if path in seen or not os.path.isdir(path):
                     continue
                 if entry.startswith("."):
@@ -226,7 +300,16 @@ class GogPlatform(BasePlatform):
                 seen.add(path)
         return candidates
 
-    def _parse_import_output(self, stdout: str) -> dict:
+    def _parse_import_output(self, stdout: str) -> dict[str, object]:
+        """
+        gogdl import komutunun stdout çıktısındaki JSON nesnesini ayrıştırır.
+
+        Args:
+            stdout (str): Komut çıktısı.
+
+        Returns:
+            dict[str, object]: Ayrıştırılmış JSON sözlüğü.
+        """
         if not stdout:
             return {}
         try:
@@ -234,11 +317,20 @@ class GogPlatform(BasePlatform):
             if match:
                 data = json.loads(match.group(0))
                 return data if isinstance(data, dict) else {}
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            logger.debug(f"GOG import JSON decode hatasi: {e}")
         return {}
 
     def _find_windows_exe(self, install_path: str) -> str:
+        """
+        Oyun kurulum klasöründe en uygun ana Windows çalıştırılabilir dosyasını (.exe) tespit eder.
+
+        Args:
+            install_path (str): Kurulum dizini yolu.
+
+        Returns:
+            str: Bulunan EXE dosyasının mutlak yolu veya boş string.
+        """
         ignored = {"unins000.exe", "uninstaller.exe", "setup.exe", "unitycrashhandler64.exe", "unitycrashhandler32.exe"}
         best = ""
         for root, dirs, files in os.walk(install_path):
@@ -247,14 +339,24 @@ class GogPlatform(BasePlatform):
                 lower = file_name.lower()
                 if not lower.endswith(".exe") or lower in ignored:
                     continue
-                exe_path = os.path.join(root, file_name)
+                exe_path = str(Path(root) / file_name)
                 if os.path.basename(install_path).lower().replace(" ", "") in lower.replace(" ", ""):
                     return exe_path
                 if not best:
                     best = exe_path
         return best
 
-    def _extract_imported_game(self, install_path: str, data: dict) -> dict:
+    def _extract_imported_game(self, install_path: str, data: dict[str, object]) -> dict[str, object]:
+        """
+        İçe aktarılan GOG oyun meta verilerinden standart kütüphane sözlüğü oluşturur.
+
+        Args:
+            install_path (str): Kurulum dizini.
+            data (dict[str, object]): Ayrıştırılmış JSON verileri.
+
+        Returns:
+            dict[str, object]: Oyun meta veri sözlüğü veya geçersizse boş sözlük.
+        """
         game_id = (
             data.get("game_id")
             or data.get("gameId")
@@ -278,7 +380,7 @@ class GogPlatform(BasePlatform):
         )
 
         if exe and not os.path.isabs(exe):
-            exe = os.path.join(install_path, exe)
+            exe = str(Path(install_path) / exe)
         if not exe or not os.path.exists(exe):
             exe = self._find_windows_exe(install_path)
 
@@ -297,13 +399,19 @@ class GogPlatform(BasePlatform):
             "wine": "",
         }
 
-    def get_installed_games(self) -> list[dict]:
+    def get_installed_games(self) -> List[dict[str, object]]:
+        """
+        Sistemdeki bilinen dizinleri tarayarak kurulu GOG oyunlarını tespit eder.
+
+        Returns:
+            List[dict[str, object]]: Kurulu GOG oyunlarının sözlük listesi.
+        """
         if not self.bin_path:
             print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
             return []
 
-        found = []
-        seen_paths = set()
+        found: List[dict[str, object]] = []
+        seen_paths: Set[str] = set()
         for install_path in self._candidate_install_dirs():
             try:
                 cmd = [self.bin_path, "--auth-config-path", self.auth_file, "import", install_path]
@@ -320,30 +428,42 @@ class GogPlatform(BasePlatform):
             except Exception as e:
                 logger.debug(f"GOG import taraması atlandı ({install_path}): {e}")
 
-        return sorted(found, key=lambda x: x["title"].lower())
+        return sorted(found, key=lambda x: str(x["title"]).lower())
 
-    def install_game(self, app_name: str, install_path: str, title: str = ""):
+    def install_game(self, app_name: str, install_path: str, title: str = "") -> None:
+        """
+        Belirtilen GOG oyununu gogdl ile indirir ve tamamlandığında kütüphaneye otomatik ekler.
+
+        Args:
+            app_name (str): Oyunun GOG ürün kimliği (ID).
+            install_path (str): Kurulum yapılacak temel dizin.
+            title (str, optional): Oyunun başlığı.
+        """
         if not self.bin_path:
             print(f"[{_t('error')}] {_t('tool_missing_gogdl')}")
             return
-            
-        print("\n" + _t('gog_download_started').format(title=title or app_name))
-        
-        safe_title = re.sub(r'[^a-zA-Z0-9]', '_', title or app_name)
-        full_path = os.path.join(install_path, safe_title)
-        
+
+        print("\n" + _t("gog_download_started").format(title=title or app_name))
+
+        safe_title = re.sub(r"[^a-zA-Z0-9]", "_", title or app_name)
+        full_path = str(Path(install_path) / safe_title)
+
         cmd = [
             self.bin_path,
-            "--auth-config-path", self.auth_file,
+            "--auth-config-path",
+            self.auth_file,
             "download",
             app_name,
-            "--path", full_path,
-            "--platform", "windows"
+            "--path",
+            full_path,
+            "--platform",
+            "windows",
         ]
 
-        def _auto_import(task):
+        def _auto_import(task: object) -> None:
             from esgo.core.library import load_games, save_games
             from esgo.models.game_model import GameEntry
+
             games = load_games()
             if any(g.platform_id == app_name for g in games):
                 return
@@ -362,4 +482,6 @@ class GogPlatform(BasePlatform):
             print(f"[{_t('success')}] {_t('auto_added_game').format(name=new_game.name)}")
 
         from esgo.core.download_manager import DownloadManager
+
         DownloadManager().add_download(title or app_name, "GOG (gogdl)", cmd, post_install=_auto_import)
+

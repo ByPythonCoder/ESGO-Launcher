@@ -1,27 +1,68 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Arka Plan İndirme ve Görev Yöneticisi Modülü.
+
+Epic Games, GOG, Amazon ve Itch.io indirme ve doğrulama süreçlerini arka planda
+çalıştırır, ilerleme yüzdesi (progress), hız, tahmini süre (ETA) ve duraklatma/devam
+ettirme (SIGSTOP / SIGCONT) işlevlerini yönetir.
+"""
+
 import os
 import re
 import signal
-import threading
 import subprocess
-import copy
+import threading
+from typing import Callable, List, Optional, Tuple
+
 from esgo.core import logger
 
+
 class DownloadTask:
-    def __init__(self, name, source, cmd, post_check=None, post_install=None):
-        self.name = name
-        self.source = source
-        self.cmd = cmd
-        self.post_check = post_check
-        self.post_install = post_install
-        self.process = None
-        self.status = "Başlatılıyor"
-        self.progress = "0%"
-        self.speed = "-"
-        self.eta = "-"
-        self.output_tail = []
-        self.output_failure = None
-        
-    def start(self):
+    """
+    Tek bir indirme veya doğrulama sürecini temsil eden görev sınıfı.
+
+    Attributes:
+        name (str): Oyun veya görev adı.
+        source (str): Platform adı ('Epic Games', 'GOG', 'Amazon Games' vb.).
+        cmd (List[str]): Çalıştırılacak komut ve argüman listesi.
+        post_check (Optional[Callable[[], bool]]): İndirme bittiğinde kurulumu doğrulayan fonksiyon.
+        post_install (Optional[Callable[['DownloadTask'], None]]): Başarılı indirme sonrası otomatik içe aktarma çağrısı.
+        process (Optional[subprocess.Popen]): Çalışan alt süreç nesnesi.
+        status (str): Mevcut görev durumu ('İndiriliyor', 'Duraklatıldı', 'Tamamlandı', 'Hata' vb.).
+        progress (str): İlerleme yüzdesi (örn: '45.2%').
+        speed (str): İndirme hızı (örn: '15.4 MiB/s').
+        eta (str): Tahmini kalan süre (örn: '00:04:12').
+        output_tail (List[str]): Sürecin son konsol çıktı satırları.
+        output_failure (Optional[Tuple[str, str]]): Hata sınıflandırma bilgisi (Durum, Detay).
+    """
+
+    def __init__(
+        self,
+        name: str,
+        source: str,
+        cmd: List[str],
+        post_check: Optional[Callable[[], bool]] = None,
+        post_install: Optional[Callable[["DownloadTask"], None]] = None,
+    ) -> None:
+        self.name: str = name
+        self.source: str = source
+        self.cmd: List[str] = cmd
+        self.post_check: Optional[Callable[[], bool]] = post_check
+        self.post_install: Optional[Callable[["DownloadTask"], None]] = post_install
+        self.process: Optional[subprocess.Popen[str]] = None
+        self.status: str = "Başlatılıyor"
+        self.progress: str = "0%"
+        self.speed: str = "-"
+        self.eta: str = "-"
+        self.output_tail: List[str] = []
+        self.output_failure: Optional[Tuple[str, str]] = None
+
+    def start(self) -> None:
+        """
+        İndirme sürecini yeni bir oturum (session) altında başlatır ve izleme iş parçacığını tetikler.
+        """
         try:
             self.process = subprocess.Popen(
                 self.cmd,
@@ -30,16 +71,19 @@ class DownloadTask:
                 text=True,
                 bufsize=1,
                 universal_newlines=True,
-                start_new_session=True
+                start_new_session=True,
             )
             threading.Thread(target=self._monitor, daemon=True).start()
+            logger.info(f"Indirme baslatildi: {self.name} ({self.source})")
         except Exception as e:
             self.status = "Hata"
             self.progress = str(e)
-            logger.error(f"Indirme baslatilmadi: {e}")
+            logger.error(f"Indirme baslatilamadi ({self.name}): {e}")
 
-    def pause(self):
-        """İndirmeyi geçici olarak duraklatır (SIGSTOP)."""
+    def pause(self) -> None:
+        """
+        Çalışan indirme sürecini SIGSTOP sinyaliyle geçici olarak duraklatır.
+        """
         if self.process and self.process.poll() is None:
             try:
                 pgid = os.getpgid(self.process.pid)
@@ -47,10 +91,12 @@ class DownloadTask:
                 self.status = "Duraklatıldı"
                 logger.info(f"Indirme duraklatildi: {self.name}")
             except Exception as e:
-                logger.error(f"Duraklatma hatasi: {e}")
+                logger.error(f"Duraklatma hatasi ({self.name}): {e}")
 
-    def resume(self):
-        """Duraklatılmış indirmeyi devam ettirir (SIGCONT)."""
+    def resume(self) -> None:
+        """
+        Duraklatılmış indirme sürecini SIGCONT sinyaliyle devam ettirir.
+        """
         if self.process and self.process.poll() is None:
             try:
                 pgid = os.getpgid(self.process.pid)
@@ -58,10 +104,12 @@ class DownloadTask:
                 self.status = "İndiriliyor"
                 logger.info(f"Indirme devam ettiriliyor: {self.name}")
             except Exception as e:
-                logger.error(f"Devam etme hatasi: {e}")
+                logger.error(f"Devam etme hatasi ({self.name}): {e}")
 
-    def stop(self):
-        """İndirmeyi tamamen durdurur ve süreci sonlandırır."""
+    def stop(self) -> None:
+        """
+        İndirme sürecini SIGTERM (ve gerekirse SIGKILL) ile tamamen durdurur.
+        """
         if self.process and self.process.poll() is None:
             try:
                 pgid = os.getpgid(self.process.pid)
@@ -71,72 +119,86 @@ class DownloadTask:
                 except subprocess.TimeoutExpired:
                     os.killpg(pgid, signal.SIGKILL)
                 self.status = "Durduruldu"
-                logger.info(f"Indirme kullanıcı tarafından zorla durduruldu: {self.name}")
+                logger.info(f"Indirme sonlandirildi: {self.name}")
             except Exception as e:
-                logger.error(f"Indirme durdurulurken hata: {e}")
-        
-    def _monitor(self):
+                logger.error(f"Indirme durdurulurken hata ({self.name}): {e}")
+
+    def _monitor(self) -> None:
+        """
+        Sürecin stdout çıktısını satır satır okur, ilerleme durumunu ve hataları ayrıştırır.
+        """
         self.status = "İndiriliyor"
         try:
-            for line in self.process.stdout:
-                line = line.strip()
-                if not line: continue
-                self.output_tail.append(line)
-                self.output_tail = self.output_tail[-8:]
-                failure = self._classify_failure_line(line)
-                if failure:
-                    self.output_failure = failure
+            if self.process and self.process.stdout:
+                for line in self.process.stdout:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    self.output_tail.append(line)
+                    self.output_tail = self.output_tail[-8:]
+                    failure = self._classify_failure_line(line)
+                    if failure:
+                        self.output_failure = failure
 
-                # Yüzdelik (Örn: 45.2% , 15% , gogdl: "Progress: 45.02 12345/...")
-                # gogdl formatı: "Progress: 45.02 12345/100000"
-                p = re.search(r'Progress:\s*(\d+(?:\.\d+)?)\s+\d+/', line)
-                if p:
-                    self.progress = p.group(1) + "%"
-                else:
-                    p = re.search(r'(\d+(?:\.\d+)?%)', line)
+                    # Yüzdelik kontrolü
+                    p = re.search(r"Progress:\s*(\d+(?:\.\d+)?)\s+\d+/", line)
                     if p:
-                        self.progress = p.group(1)
+                        self.progress = p.group(1) + "%"
+                    else:
+                        p2 = re.search(r"(\d+(?:\.\d+)?%)", line)
+                        if p2:
+                            self.progress = p2.group(1)
 
-                # İndirme hızı (Örn: 20.00 MiB/s , gogdl: "5.23 MiB/s (raw)")
-                s = re.search(r'(\d+(?:\.\d+)?)\s*([KMGT]?i?B/s)', line)
-                if s:
-                    self.speed = s.group(1) + " " + s.group(2)
+                    # İndirme hızı
+                    s = re.search(r"(\d+(?:\.\d+)?)\s*([KMGT]?i?B/s)", line)
+                    if s:
+                        self.speed = s.group(1) + " " + s.group(2)
 
-                # ETA (Kalan Süre, gogdl: "ETA: 00:15:00")
-                e = re.search(r'ETA:\s*([\d:]+)', line, re.IGNORECASE)
-                if e:
-                    self.eta = e.group(1)
-                    
-            self.process.wait()
-            if self.output_failure:
-                self.status = self.output_failure[0]
-                self.progress = "?"
-                self.eta = self.output_failure[1]
-            elif self.process.returncode == 0:
-                if self.post_check and not self.post_check():
-                    self.status = "Hata (Doğrulanmadı)"
+                    # ETA
+                    e = re.search(r"ETA:\s*([\d:]+)", line, re.IGNORECASE)
+                    if e:
+                        self.eta = e.group(1)
+
+            if self.process:
+                self.process.wait()
+                if self.output_failure:
+                    self.status = self.output_failure[0]
                     self.progress = "?"
-                    self.eta = "Kurulum bulunamadı"
+                    self.eta = self.output_failure[1]
+                elif self.process.returncode == 0:
+                    if self.post_check and not self.post_check():
+                        self.status = "Hata (Doğrulanmadı)"
+                        self.progress = "?"
+                        self.eta = "Kurulum bulunamadı"
+                    else:
+                        self.status = "Tamamlandı"
+                        self.progress = "100%"
+                        self.speed = "0.00 MB/s"
+                        self.eta = "Tamamlandı"
+                        if self.post_install:
+                            try:
+                                self.post_install(self)
+                            except Exception as e:
+                                logger.warning(f"Otomatik içe aktarma başarısız ({self.name}): {e}")
                 else:
-                    self.status = "Tamamlandı"
-                    self.progress = "100%"
-                    self.speed = "0.00 MB/s"
-                    self.eta = "Tamamlandı"
-                    if self.post_install:
-                        try:
-                            self.post_install(self)
-                        except Exception as e:
-                            logger.warning(f"Otomatik içe aktarma başarısız: {e}")
-            else:
-                if self.status != "Durduruldu":
-                    self.status = f"Hata (Kod: {self.process.returncode})"
-                    if self.output_tail:
-                        self.eta = self.output_tail[-1][:32]
+                    if self.status != "Durduruldu":
+                        self.status = f"Hata (Kod: {self.process.returncode})"
+                        if self.output_tail:
+                            self.eta = self.output_tail[-1][:32]
         except Exception as e:
             self.status = "Beklenmedik Hata"
-            logger.error(f"Download_monitor hatasi: {e}")
+            logger.error(f"Download monitor hatasi ({self.name}): {e}")
 
-    def _classify_failure_line(self, line):
+    def _classify_failure_line(self, line: str) -> Optional[Tuple[str, str]]:
+        """
+        Konsol çıktısındaki hata mesajlarını sınıflandırır.
+
+        Args:
+            line (str): Ayrıştırılacak çıktı satırı.
+
+        Returns:
+            Optional[Tuple[str, str]]: (Hata Durumu, Hata Özeti) veya hata yoksa None.
+        """
         lower = line.lower()
         if "failed to acquire installed data lock" in lower:
             return ("Hata (Legendary kilitli)", "Başka işlem çalışıyor")
@@ -148,20 +210,58 @@ class DownloadTask:
             return ("Hata", line[:32])
         return None
 
+
 class DownloadManager:
-    _instance = None
-    
-    def __new__(cls):
+    """
+    Tüm indirme görevlerini merkezi olarak yöneten Singleton sınıfı.
+    """
+
+    _instance: Optional["DownloadManager"] = None
+
+    def __new__(cls) -> "DownloadManager":
+        """
+        DownloadManager nesnesinin tekil örneğini oluşturur veya mevcut olanı döndürür.
+
+        Returns:
+            DownloadManager: Singleton indirme yöneticisi örneği.
+        """
         if not cls._instance:
             cls._instance = super(DownloadManager, cls).__new__(cls)
-            cls._instance.downloads = []
+            cls._instance.downloads: List[DownloadTask] = []
         return cls._instance
-        
-    def add_download(self, name, source, cmd, post_check=None, post_install=None):
+
+    def add_download(
+        self,
+        name: str,
+        source: str,
+        cmd: List[str],
+        post_check: Optional[Callable[[], bool]] = None,
+        post_install: Optional[Callable[[DownloadTask], None]] = None,
+    ) -> DownloadTask:
+        """
+        Yeni bir indirme görevi oluşturur, kuyruğa ekler ve başlatır.
+
+        Args:
+            name (str): Oyun veya görev adı.
+            source (str): Platform adı.
+            cmd (List[str]): Çalıştırılacak komut argümanları.
+            post_check (Optional[Callable[[], bool]], optional): Kurulum doğrulama fonksiyonu.
+            post_install (Optional[Callable[[DownloadTask], None]], optional): Kurulum sonrası geri çağırma fonksiyonu.
+
+        Returns:
+            DownloadTask: Oluşturulan ve başlatılan görev nesnesi.
+        """
         task = DownloadTask(name, source, cmd, post_check=post_check, post_install=post_install)
         self.downloads.append(task)
         task.start()
         return task
-        
-    def get_downloads(self):
+
+    def get_downloads(self) -> List[DownloadTask]:
+        """
+        Tüm indirme görevlerinin listesini döndürür.
+
+        Returns:
+            List[DownloadTask]: Mevcut görev listesi.
+        """
         return self.downloads
+

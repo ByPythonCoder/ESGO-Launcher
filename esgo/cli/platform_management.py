@@ -1,3 +1,19 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Platform Yönetimi Sunum Modülü.
+
+Epic Games, GOG, Amazon (Nile) ve Itch.io platformlarının kimlik doğrulama,
+oyun listeleme, kurulum ve içe aktarma akışlarını kullanıcıya sunar.
+Tüm platform mantığı `esgo.platforms.*` katmanında kalır; bu modül yalnızca
+CLI sunumu ve kullanıcı girdisi yönlendirmesinden sorumludur.
+
+Sorumluluk: Platform `is_authenticated/login/logout/get_games/install_game`
+çağrılarını sıralama ve `load_config/load_games` ile yapılandırma/kitaplık
+katmanları arasında köprü kurma.
+"""
+
 from esgo.core import logger
 from esgo.platforms.epic import EpicPlatform
 from esgo.platforms.nile import NilePlatform
@@ -9,7 +25,18 @@ from esgo.core.library import load_games
 from esgo.cli.installed_games import import_epic_games, import_gog_games
 from esgo.core.cli_utils import get_single_char, get_number_or_q
 
-def menu_platform_management():
+
+def menu_platform_management() -> None:
+    """
+    Desteklenen tüm platformlar için üst yönetim menüsünü gösterir.
+
+    Kullanıcıdan platform seçimi alır ve `NilePlatform`, `EpicPlatform`,
+    `GogPlatform`, `ItchPlatform` örnekleriyle `_manage_platform` akışını
+    başlatır. Dil ve konfigürasyon `load_config` üzerinden okunur.
+
+    Returns:
+        None: Kullanıcı geri dönene kadar döngüde kalır.
+    """
     """Epic, GOG, Itch, Amazon gibi platformlara giriş/çıkış ve yönetim işlemlerinin yapılacağı alt menü."""
     config = load_config()
 

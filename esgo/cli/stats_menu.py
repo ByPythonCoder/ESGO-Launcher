@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+İstatistik Sunum Modülü.
+
+Oyun oturum süreleri ve başlatma sayılarını renkli çubuk grafik ve tablo
+biçiminde gösterir. Veriler `esgo.core.stats.StatsTracker` üzerinden okunur;
+hesaplama ve kalıcılık core katmanındadır, bu modül yalnızca render ve
+sıfırlama onay akışından sorumludur.
+"""
+
 from esgo.core.stats import StatsTracker
 from esgo.core.i18n import _t
 from esgo.core.cli_utils import get_single_char

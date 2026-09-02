@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Ana Menü Sunum Modülü.
+
+ESGO Launcher'ın etkileşimli CLI giriş noktasıdır. Kullanıcıyı alt menülere
+(yüklü oyunlar, platform yönetimi, indirmeler, istatistikler, ayarlar) yönlendirir.
+Tüm iş mantığı alt modüllere devredilir; bu dosya yalnızca menü döngüsü ve
+seçim yönlendirmesinden sorumludur.
+"""
+
 from esgo.core import logger
 from esgo.cli.installed_games import menu_installed_games
 from esgo.cli.platform_management import menu_platform_management
@@ -5,8 +17,18 @@ from esgo.cli.settings import menu_settings
 from esgo.core.i18n import _t
 from esgo.core.cli_utils import get_single_char
 
-def show_main_menu():
-    """Ana CLI döngüsünün yer aldığı menü."""
+
+def show_main_menu() -> None:
+    """
+    Ana CLI döngüsünü başlatır ve kullanıcı seçimlerine göre alt menüleri çağırır.
+
+    Sonsuz döngü içinde kullanıcı girdisini okur ve `installed_games`,
+    `platform_management`, `downloads`, `stats_menu`, `settings` modüllerine
+    devreder. Geçersiz seçimler loglanır ve kullanıcıya hata mesajı gösterilir.
+
+    Returns:
+        None: Kullanıcı 'q' ile çıkana kadar döner; çıkışta log kaydı oluşturur.
+    """
     while True:
         print(f"\n========== {_t('menu_main_title')} ==========")
         print(f"1) {_t('menu_installed_games')}")

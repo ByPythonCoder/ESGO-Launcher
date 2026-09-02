@@ -1,14 +1,51 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+İndirme Yönetimi Sunum Modülü.
+
+ESGO indirme görevlerini listeleme, duraklatma/devam ettirme, iptal etme ve
+temizleme işlemleri için CLI arayüzü sağlar. Tüm indirme mantığı
+`esgo.core.download_manager.DownloadManager` içinde tutulur; bu modül yalnızca
+kullanıcı etkileşimi ve tablo render işlemlerinden sorumludur.
+
+Sorumluluk: `esgo.core.download_manager` verilerini okuma ve kullanıcı
+komutlarını ilgili `DownloadTask` yöntemlerine (pause/resume/stop) devretme.
+İş mantığı, dosya sistemi veya ağ katmanı bu dosyada uygulanmaz.
+"""
+
 from esgo.core.download_manager import DownloadManager
 from esgo.core.i18n import _t
 
-def _read_choice(prompt):
+
+def _read_choice(prompt: str) -> str:
+    """
+    Kullanıcıdan tek satır giriş okur; Ctrl+C durumunda güvenli çıkış sağlar.
+
+    Args:
+        prompt (str): Kullanıcıya gösterilecek istem metni.
+
+    Returns:
+        str: Küçük harfe çevrilmiş ve boşlukları temizlenmiş giriş; kesinti
+            durumunda "q" döner.
+    """
     try:
         return input(prompt).strip().lower()
     except KeyboardInterrupt:
         print()
         return "q"
 
-def menu_downloads():
+def menu_downloads() -> None:
+    """
+    İndirme yönetimi ana menüsünü çalıştırır.
+
+    `DownloadManager.get_downloads()` ile görevleri listeler ve kullanıcı
+    komutlarına göre yenileme, duraklatma/devam, iptal ve temizleme
+    işlemlerini ilgili `DownloadTask` nesnelerine devreder.
+
+    Returns:
+        None: Kullanıcı geri dönene kadar döngüde kalır.
+    """
     dm = DownloadManager()
     
     while True:

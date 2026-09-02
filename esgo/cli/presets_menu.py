@@ -1,7 +1,30 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Hazır Ayar (Preset) Sunum Modülü.
+
+Oyunlara uygulanabilecek Wine/Proton hazır ayar şablonlarını listeleme,
+oluşturma ve silme için CLI arayüzü sağlar. Kalıcılık ve doğrulama
+`esgo.core.presets_manager.PresetsManager` tarafından yönetilir; bu modül
+yalnızca kullanıcı etkileşimi ve girdi toplama sorumluluğunu taşır.
+"""
+
 from esgo.core.presets_manager import PresetsManager
 from esgo.core.i18n import _t
 
-def menu_manage_presets():
+
+def menu_manage_presets() -> None:
+    """
+    Kayıtlı hazır ayarları listeler ve oluşturma/silme akışlarını yönetir.
+
+    `PresetsManager.get_all()` ile mevcut şablonları okur, kullanıcıdan
+    yeni şablon bilgilerini (`env_vars`, `winetricks`, `arguments`) toplar
+    ve `add_preset`/`delete_preset` çağrılarına devreder.
+
+    Returns:
+        None: Kullanıcı 'q' ile çıkana kadar menü döngüsünde kalır.
+    """
     pm = PresetsManager()
     while True:
         presets = pm.get_all()
