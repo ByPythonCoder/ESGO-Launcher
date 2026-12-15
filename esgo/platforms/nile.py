@@ -123,13 +123,25 @@ class NilePlatform(BasePlatform):
             return
 
         print("\n" + _t("nile_download_started").format(title=title or app_name))
+
+        from esgo.core.download_manager import DownloadManager
+
+        _existing = DownloadManager().find_task_for_app(app_name)
+        if _existing is not None:
+            print(f"[{_t('info')}] {_t('download_already_queued').format(status=_existing.status)}")
+            return
         cmd = [self.bin_path, "install", app_name]
         if install_path:
             cmd.extend(["--base-path", install_path])
 
         from esgo.core.download_manager import DownloadManager
 
-        DownloadManager().add_download(title or app_name, "Amazon Games", cmd)
+        DownloadManager().add_download(
+            title or app_name,
+            "Amazon Games",
+            cmd,
+            resume_meta={"platform": "nile", "app_name": app_name, "title": title, "install_path": install_path},
+        )
 
     def uninstall_game(self, app_name: str) -> None:
         """

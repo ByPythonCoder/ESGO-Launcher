@@ -209,6 +209,13 @@ class ItchPlatform(BasePlatform):
             return
 
         print("\n" + _t("itch_download_started").format(title=title or app_name))
+
+        from esgo.core.download_manager import DownloadManager
+
+        _existing = DownloadManager().find_task_for_app(app_name)
+        if _existing is not None:
+            print(f"[{_t('info')}] {_t('download_already_queued').format(status=_existing.status)}")
+            return
         cmd = [self.bin_path, "fetch", app_name]
 
         safe_name = app_name.split("/")[-1] if "/" in app_name else "itch_game"
@@ -249,5 +256,11 @@ class ItchPlatform(BasePlatform):
 
         from esgo.core.download_manager import DownloadManager
 
-        DownloadManager().add_download(title or app_name, "Itch.io", cmd, post_install=_auto_import)
+        DownloadManager().add_download(
+            title or app_name,
+            "Itch.io",
+            cmd,
+            post_install=_auto_import,
+            resume_meta={"platform": "itch", "app_name": app_name, "title": title, "install_path": install_path, "full_path": full_path},
+        )
 

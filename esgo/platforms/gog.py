@@ -84,6 +84,10 @@ class GogPlatform(BasePlatform):
 
         root[GOGDL_CLIENT_ID] = data
         safe_json_save(self.auth_file, root)
+        try:
+            os.chmod(self.auth_file, 0o600)
+        except OSError as e:
+            logger.warning(f"GOG token dosyasi izinleri kisitlanamadi: {e}")
 
     def _refresh_token_if_needed(self) -> str:
         """
@@ -325,25 +329,51 @@ class GogPlatform(BasePlatform):
         """
         Oyun kurulum klasöründe en uygun ana Windows çalıştırılabilir dosyasını (.exe) tespit eder.
 
+        Sıralama: klasör adıyla eşleşen exe > en sığ derinlikteki exe.
+        Araç/editör/yedek dizinleri (`Exporters`, `Editor`, `Tools` vb.) ve
+        kurulumcu/yapılandırma exe'leri elenir; dosya sırası belirsizliğe
+        bırakılmaz (alfabetik tarama).
+
         Args:
             install_path (str): Kurulum dizini yolu.
 
         Returns:
             str: Bulunan EXE dosyasının mutlak yolu veya boş string.
         """
-        ignored = {"unins000.exe", "uninstaller.exe", "setup.exe", "unitycrashhandler64.exe", "unitycrashhandler32.exe"}
+        ignored = {
+            "unins000.exe", "unins001.exe", "uninstaller.exe", "uninstall.exe",
+            "setup.exe", "install.exe", "dxsetup.exe", "updater.exe", "update.exe",
+            "patcher.exe", "repair.exe", "settings.exe", "config.exe", "register.exe",
+            "vcredist_x86.exe", "vcredist_x64.exe", "vc_redist.x86.exe", "vc_redist.x64.exe",
+            "oalinst.exe", "unitycrashhandler64.exe", "unitycrashhandler32.exe",
+        }
+        pruned = {
+            "__redist", "_redist", "redist", "support", "directx", "__support",
+            "tools", "tool", "editor", "editors", "exporter", "exporters",
+            "sdk", "docs", "doc", "manual", "server", "servers", "utils", "utilities",
+        }
+        if not install_path or not os.path.isdir(install_path):
+            return ""
+        base_token = os.path.basename(os.path.normpath(install_path)).lower().replace(" ", "")
         best = ""
+        best_depth = 999
+        root_abs = os.path.abspath(install_path)
         for root, dirs, files in os.walk(install_path):
-            dirs[:] = [d for d in dirs if d.lower() not in {"__redist", "_redist", "redist", "support", "directx"}]
-            for file_name in files:
+            dirs[:] = [d for d in dirs if d.lower() not in pruned]
+            try:
+                depth = 0 if os.path.abspath(root) == root_abs else len(Path(root).relative_to(root_abs).parts)
+            except (OSError, ValueError):
+                continue
+            for file_name in sorted(files):
                 lower = file_name.lower()
                 if not lower.endswith(".exe") or lower in ignored:
                     continue
                 exe_path = str(Path(root) / file_name)
-                if os.path.basename(install_path).lower().replace(" ", "") in lower.replace(" ", ""):
+                if base_token and base_token in lower.replace(" ", ""):
                     return exe_path
-                if not best:
+                if depth < best_depth:
                     best = exe_path
+                    best_depth = depth
         return best
 
     def _extract_imported_game(self, install_path: str, data: dict[str, object]) -> dict[str, object]:
@@ -445,6 +475,13 @@ class GogPlatform(BasePlatform):
 
         print("\n" + _t("gog_download_started").format(title=title or app_name))
 
+        from esgo.core.download_manager import DownloadManager
+
+        _existing = DownloadManager().find_task_for_app(app_name)
+        if _existing is not None:
+            print(f"[{_t('info')}] {_t('download_already_queued').format(status=_existing.status)}")
+            return
+
         safe_title = re.sub(r"[^a-zA-Z0-9]", "_", title or app_name)
         full_path = str(Path(install_path) / safe_title)
 
@@ -483,5 +520,11 @@ class GogPlatform(BasePlatform):
 
         from esgo.core.download_manager import DownloadManager
 
-        DownloadManager().add_download(title or app_name, "GOG (gogdl)", cmd, post_install=_auto_import)
+        DownloadManager().add_download(
+            title or app_name,
+            "GOG (gogdl)",
+            cmd,
+            post_install=_auto_import,
+            resume_meta={"platform": "gog", "app_name": app_name, "title": title, "install_path": install_path, "full_path": full_path},
+        )
 
