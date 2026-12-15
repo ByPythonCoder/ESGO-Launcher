@@ -1,0 +1,8 @@
+# ESGO Launcher — yalnızca araç yapılandırması.
+# Proje pip ile kurulabilir bir paket değildir; bağımlılıklar requirements*.txt içindedir.
+# Not: Kod tabanında bilinen ~102 mypy hatası vardır (çoğu eski "object" tiplemesinden
+# kaynaklanır); CI'daki mypy işi bilgilendirme amaçlıdır, azaltma ayrı iş olarak izlenir.
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true

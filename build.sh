@@ -39,21 +39,21 @@ echo "[BİLGİ] Python: $("$PY" --version)"
 # 2. PyInstaller kontrolü (venv'e kur, sistem pip'i kirletme)
 if ! command -v "$PI" &>/dev/null; then
     echo "[BİLGİ] PyInstaller bulunamadı, yükleniyor..."
-    "$PY" -m pip install --upgrade pyinstaller psutil
+    "$PY" -m pip install -r requirements-build.txt
     PI="$PY -m PyInstaller"
 fi
 
 # psutil build bağımlılığı kontrolü
 if ! "$PY" -c "import psutil" &>/dev/null; then
     echo "[BİLGİ] psutil bulunamadı, yükleniyor..."
-    "$PY" -m pip install psutil
+    "$PY" -m pip install -r requirements.txt
 fi
 
 # 3. Temizlik — sadece artefaktlar, spec korunur (hiddenimports kaybını önle)
 echo "[1/3] Eski build artefaktları temizleniyor..."
 rm -rf build dist
 
-# 4. Build işlemi (CLI + GUI ayrı binary)
+# 4. Build işlemi (tek CLI binary)
 echo "[2/3] PyInstaller çalıştırılıyor... (birkaç dakika sürebilir)"
 _build_spec() {
     if [[ "$PI" == *" -m "* ]]; then

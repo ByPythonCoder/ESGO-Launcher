@@ -1,0 +1,7 @@
+# ESGO geliştirme/test bağımlılıkları (CI + yerel geliştirme; pinli)
+-r requirements.txt
+pytest==9.1.1
+# mypy: AI_GUIDELINES Rule 1/5 (statik tip güvenliği) için yalnızca geliştirme
+# aracıdır, runtime'a girmez. Kod tabanındaki mevcut hata tabanı CI'da
+# bilgilendirme amaçlı raporlanır (bkz. memory-bank/progress.md).
+mypy==2.4.1

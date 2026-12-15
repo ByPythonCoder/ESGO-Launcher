@@ -1,0 +1,3 @@
+# ESGO build bağımlılıkları (build.sh kullanır; pinli — yalnızca doğrudan bağımlılıklar sabitlenir)
+-r requirements.txt
+pyinstaller==6.22.3

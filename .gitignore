@@ -5,4 +5,4 @@ venv/
 *.pyc
 .logs/
 .codex
-*.spec
+# Not: *.spec yoksayılmıyor; esgo.spec build girdisi olarak repoda tutulur (build.sh kullanır).

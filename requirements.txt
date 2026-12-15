@@ -1,0 +1,2 @@
+# ESGO Launcher runtime bağımlılıkları (pinli sürümler; bkz. memory-bank/techContext.md)
+psutil==7.2.2
