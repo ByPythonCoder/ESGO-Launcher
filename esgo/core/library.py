@@ -16,10 +16,11 @@ from typing import Optional
 
 from esgo.core import logger
 from esgo.core.file_utils import create_file_backup, safe_json_save
+from esgo.core.xdg import esgo_config_dir
 from esgo.models.game_model import GameEntry
 
-# Verilerin saklanacağı ana dizin (merkezi konum) — pathlib XDG
-CONFIG_DIR: str = str(Path.home() / ".config" / "esgo")
+# Verilerin saklanacağı ana dizin (XDG: $XDG_CONFIG_HOME/esgo veya ~/.config/esgo)
+CONFIG_DIR: str = str(esgo_config_dir())
 GAMES_FILE: str = str(Path(CONFIG_DIR) / "installed_games.json")
 
 # GameEntry alanlarını modül düzeyinde önbellekle (her load_games çağrısında hesaplamayı önler)

@@ -15,9 +15,10 @@ from typing import Optional
 
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
+from esgo.core.xdg import esgo_config_dir
 
 # İstatistik dosyası her zaman kullanıcı konfig dizinine yazılır.
-_STATS_FILE: str = os.path.expanduser("~/.config/esgo/stats.json")
+_STATS_FILE: str = str(esgo_config_dir() / "stats.json")
 
 
 def get_stats_file() -> str:

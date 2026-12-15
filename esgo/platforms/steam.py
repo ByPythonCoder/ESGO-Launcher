@@ -13,11 +13,11 @@ Vapor, legendary/gogdl ile aynı desende harici bir araçtır: makine çıktıs�
 """
 
 import json
-import subprocess
 from typing import Optional
 
 from esgo.core import logger
 from esgo.core.i18n import _t
+from esgo.core.process_runner import run_capture, run_inherit
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
 
@@ -38,6 +38,7 @@ def _loads_json(text: str):
     try:
         return json.loads(text)
     except (ValueError, TypeError):
+        # Düz JSON değilse ayraç bloğu çıkarımı denenir (aşağıda).
         pass
     for opener, closer in (("[", "]"), ("{", "}")):
         start = text.find(opener)
@@ -80,7 +81,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return False
         try:
-            res = subprocess.run([self.bin_path, "--json", "status"], capture_output=True, text=True, timeout=60)
+            res = run_capture([self.bin_path, "--json", "status"], timeout=60)
             data = _loads_json(res.stdout)
             return isinstance(data, dict) and bool(data.get("logged_in"))
         except Exception as e:
@@ -106,9 +107,9 @@ class SteamPlatform(BasePlatform):
             choice = ""
         cmd = [self.bin_path, "auth", "--qr"] if choice == "q" else [self.bin_path, "auth"]
         try:
-            result = subprocess.run(cmd)
-            if result.returncode != 0:
-                print(f"\n[{_t('error')}] Vapor auth işlemi başarısız oldu (hata kodu: {result.returncode}).")
+            returncode = run_inherit(cmd)
+            if returncode != 0:
+                print(f"\n[{_t('error')}] Vapor auth işlemi başarısız oldu (hata kodu: {returncode}).")
         except FileNotFoundError:
             print(f"\n[{_t('error')}] Vapor binary bulunamadı: {self.bin_path}")
         except Exception as e:
@@ -128,14 +129,14 @@ class SteamPlatform(BasePlatform):
         print(f"\n--- {_t('steam_logout_title')} ---")
         print(_t("steam_logout_warn"))
         try:
-            res = subprocess.run([self.bin_path, "--json", "status"], capture_output=True, text=True, timeout=60)
+            res = run_capture([self.bin_path, "--json", "status"], timeout=60)
             data = _loads_json(res.stdout)
             accounts = data.get("accounts") if isinstance(data, dict) else None
             account = accounts[0].get("account") if accounts else None
             if not account:
                 print(f"[{_t('info')}] {_t('no_games')}")
                 return
-            subprocess.run([self.bin_path, "auth", "--delete", str(account)], timeout=30)
+            run_inherit([self.bin_path, "auth", "--delete", str(account)], timeout=30)
             print(_t("logout_success"))
             logger.info("Steam oturumu kapatildi.")
         except Exception as e:
@@ -153,7 +154,7 @@ class SteamPlatform(BasePlatform):
 
         print(_t("steam_fetching_library"))
         try:
-            res = subprocess.run([self.bin_path, "--json", "list"], capture_output=True, text=True, timeout=180)
+            res = run_capture([self.bin_path, "--json", "list"], timeout=180)
             data = _loads_json(res.stdout)
             if isinstance(data, list):
                 return [
@@ -177,7 +178,7 @@ class SteamPlatform(BasePlatform):
             return []
 
         try:
-            res = subprocess.run([self.bin_path, "--json", "list-installed"], capture_output=True, text=True, timeout=60)
+            res = run_capture([self.bin_path, "--json", "list-installed"], timeout=60)
             data = _loads_json(res.stdout)
             if isinstance(data, list):
                 return [
@@ -244,7 +245,7 @@ class SteamPlatform(BasePlatform):
 
         print("\n" + _t("steam_uninstalling").format(app_name=app_name))
         try:
-            subprocess.run([self.bin_path, "uninstall", str(app_name), "-y"])
+            run_inherit([self.bin_path, "uninstall", str(app_name), "-y"])
             logger.info(f"Steam oyunu kaldirildi: {app_name}")
         except Exception as e:
             logger.error(f"Steam kaldirma hatasi ({app_name}): {e}")
@@ -289,7 +290,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return None
         try:
-            res = subprocess.run([self.bin_path, "--json", "achievements", str(app_ref)], capture_output=True, text=True, timeout=180)
+            res = run_capture([self.bin_path, "--json", "achievements", str(app_ref)], timeout=180)
             data = _loads_json(res.stdout)
             return data if isinstance(data, dict) else None
         except Exception as e:
@@ -309,7 +310,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return None
         try:
-            res = subprocess.run([self.bin_path, "--json", "cloud-list", str(app_ref)], capture_output=True, text=True, timeout=180)
+            res = run_capture([self.bin_path, "--json", "cloud-list", str(app_ref)], timeout=180)
             data = _loads_json(res.stdout)
             return data if isinstance(data, dict) else None
         except Exception as e:
@@ -333,7 +334,7 @@ class SteamPlatform(BasePlatform):
         if keep in ("keep-local", "keep-cloud"):
             cmd.append(f"--{keep}")
         try:
-            return subprocess.run(cmd).returncode
+            return run_inherit(cmd)
         except Exception as e:
             logger.error(f"Steam cloud sync hatasi: {e}")
             return 1
@@ -354,7 +355,7 @@ class SteamPlatform(BasePlatform):
         if not names:
             return 2
         try:
-            return subprocess.run([self.bin_path, "cloud-delete", str(app_ref), *names, "-y"]).returncode
+            return run_inherit([self.bin_path, "cloud-delete", str(app_ref), *names, "-y"])
         except Exception as e:
             logger.error(f"Steam cloud silme hatasi: {e}")
             return 1
@@ -369,7 +370,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return None
         try:
-            res = subprocess.run([self.bin_path, "--json", "friends"], capture_output=True, text=True, timeout=180)
+            res = run_capture([self.bin_path, "--json", "friends"], timeout=180)
             data = _loads_json(res.stdout)
             return data if isinstance(data, list) else None
         except Exception as e:
@@ -389,7 +390,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return None
         try:
-            res = subprocess.run([self.bin_path, "--json", "search", str(term)], capture_output=True, text=True, timeout=120)
+            res = run_capture([self.bin_path, "--json", "search", str(term)], timeout=120)
             data = _loads_json(res.stdout)
             return data if isinstance(data, list) else None
         except Exception as e:
@@ -406,7 +407,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return 1
         try:
-            return subprocess.run([self.bin_path, "send", str(target), str(text)]).returncode
+            return run_inherit([self.bin_path, "send", str(target), str(text)])
         except Exception as e:
             logger.error(f"Steam mesaj gonderme hatasi: {e}")
             return 1
@@ -421,7 +422,7 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return 1
         try:
-            return subprocess.run([self.bin_path, "activate", str(key)]).returncode
+            return run_inherit([self.bin_path, "activate", str(key)])
         except Exception as e:
             logger.error(f"Steam anahtar kullanma hatasi: {e}")
             return 1

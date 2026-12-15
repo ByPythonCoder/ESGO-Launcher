@@ -14,8 +14,9 @@ from typing import Optional
 
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
+from esgo.core.xdg import esgo_config_dir
 
-_PRESETS_FILE: str = os.path.expanduser("~/.config/esgo/presets.json")
+_PRESETS_FILE: str = str(esgo_config_dir() / "presets.json")
 
 
 def get_presets_file() -> str:

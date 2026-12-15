@@ -19,6 +19,8 @@ from pathlib import Path
 from copy import copy
 from esgo.core import logger
 from esgo.core.library import load_games, save_games
+from esgo.core.process_runner import run_capture
+from esgo.core.xdg import applications_dir
 from esgo.models.game_model import GameEntry
 from esgo.runners.executor import launch_game
 from esgo.core.config import load_config, EsgoConfig
@@ -77,7 +79,7 @@ def _resolve_case_insensitive_exe(candidate: str) -> Optional[str]:
     try:
         for entry in os.listdir(parent):
             if entry.lower() == wanted.lower():
-                resolved: str = os.path.join(parent, entry)
+                resolved: str = str(Path(parent) / entry)
                 if os.path.isfile(resolved):
                     logger.info(f"Exe harf duyarsız eşleşti: {normalized} -> {resolved}")
                     return resolved
@@ -147,20 +149,138 @@ def _list_and_manage_games(games: list[GameEntry]):
         except ValueError:
             print(_t('error_invalid_choice'))
 
+def _print_game_actions_header(game: GameEntry) -> None:
+    """
+    Oyun aksiyon menüsünün seçenek listesini basar.
+
+    Args:
+        game: Menüdeki oyun (başlıkta adı gösterilir).
+    """
+    print(f"\nSeçili Oyun: {game.name}")
+    print(f"1) {_t('game_start')}")
+    print(f"L) Log ile Başlat (Hata Ayıklama)")
+    print(f"2) {_t('game_edit')}")
+    print(f"3) {_t('game_winetricks')}")
+    print(f"4) Harici exe çalıştır (Soda + Installation)")
+    print(f"5) Bu Oyunun Prefix'inde Çalıştır (Oyunun wine/proton'u ile)")
+    print(f"6) Masaüstü/Menü Kısayolu Oluştur")
+    print(f"7) {_t('game_delete')}")
+    print(f"q) {_t('menu_back')}")
+
+
+def _run_game_winetricks_menu(game: GameEntry, config: EsgoConfig) -> None:
+    """
+    Oyun prefix'i için winetricks alt menüsünü işletir (GUI/hızlı/manuel).
+
+    Args:
+        game: Hedef oyun (prefix ve proton önceliği için).
+        config: Varsayılan prefix/proton yolları için yapılandırma.
+    """
+    from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
+    if not is_winetricks_available():
+        print("\n[HATA] Winetricks sistemde bulunamadı.")
+        return
+
+    prefix = game.custom_prefix or (str(Path(config.prefix_path) / game.safe_name()) if config.prefix_path else "")
+    proton = game.custom_wine or config.proton_path
+
+    print(f"\n--- {game.name} Winetricks Yönetimi ---")
+    print("1) Winetricks Arayüzünü (GUI) Aç [Zenity/YAD Gerekir]")
+    print("2) Popüler Paketleri Hızlı Kur (Önerilen)")
+    print("3) Manuel Paket Gir (Örn: dxvk corefonts)")
+    print("q) İptal")
+    act = input("Seçim: ").strip().lower()
+    if act == '1':
+        print("Arayüz açılıyor...")
+        run_winetricks(prefix, proton, use_gui=True)
+    elif act == '2':
+        common_verbs = [
+            ("vcrun2005", "Visual C++ 2005 (Eski oyunlar için)"),
+            ("vcrun2008", "Visual C++ 2008"),
+            ("vcrun2010", "Visual C++ 2010"),
+            ("vcrun2015", "Visual C++ 2015-2022"),
+            ("d3dx9", "DirectX 9 Ek Kütüphaneleri"),
+            ("corefonts", "Microsoft Temel Yazı Tipleri"),
+            ("physx", "NVIDIA PhysX"),
+            ("directplay", "DirectPlay (Çok eski multiplayer oyunlar)")
+        ]
+        print("\n--- Popüler Paketler ---")
+        for i, (v, desc) in enumerate(common_verbs, 1):
+            print(f"{i}) {v} - {desc}")
+
+        sel = input("\nKurmak istediğiniz paketin numarasını girin (İptal için Enter): ").strip()
+        if sel.isdigit() and 1 <= int(sel) <= len(common_verbs):
+            verb = common_verbs[int(sel)-1][0]
+            print(f"\n[SİSTEM] {verb} kuruluyor...")
+            run_winetricks(prefix, proton, packages=[verb])
+    elif act == '3':
+        pkgs_raw = input("Paketleri boşlukla girin: ").strip().lower()
+        pkgs = []
+        for p in pkgs_raw.split():
+            if p.startswith("vcredist"):
+                p = p.replace("vcredist", "vcrun")
+                print(f"[BİLGİ] '{p}' olarak düzeltildi.")
+            pkgs.append(p)
+
+        if pkgs: run_winetricks(prefix, proton, packages=pkgs)
+
+
+def _run_external_exe_in_installation(game: GameEntry, config: EsgoConfig) -> None:
+    """
+    Harici EXE'yi installation prefix'inde çalıştırır (zenity, yoksa metin yolu).
+
+    Args:
+        game: Bağlam oyun kaydı (log mesajları için).
+        config: Yapılandırma (installation başlatıcısına devredilir).
+    """
+    logger.info(f"Menu: harici exe (installation) — {game.name}")
+    try:
+        print(f"\n[BİLGİ] Çalıştırılacak EXE'yi seçin...")
+        res = run_capture(["zenity", "--file-selection", "--title=Çalıştırılacak EXE'yi seç"])
+        if res.returncode == 0:
+            ext_exe = res.stdout.strip()
+            if ext_exe:
+                from esgo.runners.executor import run_in_installation_prefix
+                run_in_installation_prefix(ext_exe, config)
+    except (FileNotFoundError, OSError) as zenity_err:
+        logger.debug(f"Zenity dosya secici baslatilmadi (choice 4): {zenity_err}")
+        path = input("EXE yolu: ").strip().strip("\"'")
+        if path:
+            from esgo.runners.executor import run_in_installation_prefix
+            run_in_installation_prefix(path, config)
+
+
+def _run_external_exe_in_game_prefix(game: GameEntry, config: EsgoConfig) -> None:
+    """
+    Harici EXE'yi oyunun kendi prefix'inde çalıştırır (zenity, yoksa metin yolu).
+
+    Args:
+        game: Hedef oyun (prefix ve wine buradan çözülür).
+        config: Yapılandırma (başlatıcıya devredilir).
+    """
+    logger.info(f"Menu: oyun prefix'inde exe calistir — {game.name}")
+    try:
+        print(f"\n[BİLGİ] Çalıştırılacak EXE'yi seçin...")
+        res = run_capture(["zenity", "--file-selection", "--title=Çalıştırılacak EXE'yi seç"])
+        if res.returncode == 0:
+            ext_exe = res.stdout.strip()
+            if ext_exe:
+                from esgo.runners.executor import run_in_game_prefix
+                run_in_game_prefix(game, ext_exe, config)
+    except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
+        logger.warning(f"Zenity dosya secici baslatilamadi (choice 5, oyun prefix): {e}")
+        print(f"[UYARI] Grafik dosya seçici açılamadı: {e}")
+        path = input("EXE yolu: ").strip().strip("\"'")
+        if path:
+            from esgo.runners.executor import run_in_game_prefix
+            run_in_game_prefix(game, path, config)
+
+
 def _game_actions_menu(games: list[GameEntry], idx: int):
     game = games[idx]
     config = load_config()
     while True:
-        print(f"\nSeçili Oyun: {game.name}")
-        print(f"1) {_t('game_start')}")
-        print(f"L) Log ile Başlat (Hata Ayıklama)")
-        print(f"2) {_t('game_edit')}")
-        print(f"3) {_t('game_winetricks')}")
-        print(f"4) Harici exe çalıştır (Soda + Installation)")
-        print(f"5) Bu Oyunun Prefix'inde Çalıştır (Oyunun wine/proton'u ile)")
-        print(f"6) Masaüstü/Menü Kısayolu Oluştur")
-        print(f"7) {_t('game_delete')}")
-        print(f"q) {_t('menu_back')}")
+        _print_game_actions_header(game)
         
         choice = get_single_char(f"{_t('action_prompt')}: ").strip().lower()
         if choice == '1':
@@ -174,86 +294,11 @@ def _game_actions_menu(games: list[GameEntry], idx: int):
             edit_game_ui(game)
             save_games(games)
         elif choice == '3':
-            from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
-            if not is_winetricks_available():
-                print("\n[HATA] Winetricks sistemde bulunamadı.")
-                continue
-                
-            prefix = game.custom_prefix or (str(Path(config.prefix_path) / game.safe_name()) if config.prefix_path else "")
-            proton = game.custom_wine or config.proton_path
-            
-            print(f"\n--- {game.name} Winetricks Yönetimi ---")
-            print("1) Winetricks Arayüzünü (GUI) Aç [Zenity/YAD Gerekir]")
-            print("2) Popüler Paketleri Hızlı Kur (Önerilen)")
-            print("3) Manuel Paket Gir (Örn: dxvk corefonts)")
-            print("q) İptal")
-            act = input("Seçim: ").strip().lower()
-            if act == '1':
-                print("Arayüz açılıyor...")
-                run_winetricks(prefix, proton, use_gui=True)
-            elif act == '2':
-                common_verbs = [
-                    ("vcrun2005", "Visual C++ 2005 (Eski oyunlar için)"),
-                    ("vcrun2008", "Visual C++ 2008"),
-                    ("vcrun2010", "Visual C++ 2010"),
-                    ("vcrun2015", "Visual C++ 2015-2022"),
-                    ("d3dx9", "DirectX 9 Ek Kütüphaneleri"),
-                    ("corefonts", "Microsoft Temel Yazı Tipleri"),
-                    ("physx", "NVIDIA PhysX"),
-                    ("directplay", "DirectPlay (Çok eski multiplayer oyunlar)")
-                ]
-                print("\n--- Popüler Paketler ---")
-                for i, (v, desc) in enumerate(common_verbs, 1):
-                    print(f"{i}) {v} - {desc}")
-                
-                sel = input("\nKurmak istediğiniz paketin numarasını girin (İptal için Enter): ").strip()
-                if sel.isdigit() and 1 <= int(sel) <= len(common_verbs):
-                    verb = common_verbs[int(sel)-1][0]
-                    print(f"\n[SİSTEM] {verb} kuruluyor...")
-                    run_winetricks(prefix, proton, packages=[verb])
-            elif act == '3':
-                pkgs_raw = input("Paketleri boşlukla girin: ").strip().lower()
-                pkgs = []
-                for p in pkgs_raw.split():
-                    if p.startswith("vcredist"):
-                        p = p.replace("vcredist", "vcrun")
-                        print(f"[BİLGİ] '{p}' olarak düzeltildi.")
-                    pkgs.append(p)
-                
-                if pkgs: run_winetricks(prefix, proton, packages=pkgs)
+            _run_game_winetricks_menu(game, config)
         elif choice == '4':
-            logger.info(f"Menu: harici exe (installation) — {game.name}")
-            try:
-                print(f"\n[BİLGİ] Çalıştırılacak EXE'yi seçin...")
-                res = subprocess.run(["zenity", "--file-selection", "--title=Çalıştırılacak EXE'yi seç"], capture_output=True, text=True)
-                if res.returncode == 0:
-                    ext_exe = res.stdout.strip()
-                    if ext_exe:
-                        from esgo.runners.executor import run_in_installation_prefix
-                        run_in_installation_prefix(ext_exe, config)
-            except (FileNotFoundError, OSError) as zenity_err:
-                logger.debug(f"Zenity dosya secici baslatilmadi (choice 4): {zenity_err}")
-                path = input("EXE yolu: ").strip().strip("\"'")
-                if path:
-                    from esgo.runners.executor import run_in_installation_prefix
-                    run_in_installation_prefix(path, config)
+            _run_external_exe_in_installation(game, config)
         elif choice == '5':
-            logger.info(f"Menu: oyun prefix'inde exe calistir — {game.name}")
-            try:
-                print(f"\n[BİLGİ] Çalıştırılacak EXE'yi seçin...")
-                res = subprocess.run(["zenity", "--file-selection", "--title=Çalıştırılacak EXE'yi seç"], capture_output=True, text=True)
-                if res.returncode == 0:
-                    ext_exe = res.stdout.strip()
-                    if ext_exe:
-                        from esgo.runners.executor import run_in_game_prefix
-                        run_in_game_prefix(game, ext_exe, config)
-            except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
-                logger.warning(f"Zenity dosya secici baslatilamadi (choice 5, oyun prefix): {e}")
-                print(f"[UYARI] Grafik dosya seçici açılamadı: {e}")
-                path = input("EXE yolu: ").strip().strip("\"'")
-                if path:
-                    from esgo.runners.executor import run_in_game_prefix
-                    run_in_game_prefix(game, path, config)
+            _run_external_exe_in_game_prefix(game, config)
         elif choice == '6':
             _create_desktop_shortcut(game)
         elif choice == '7':
@@ -269,7 +314,7 @@ def _create_desktop_shortcut(game: GameEntry):
     cli_path = os.path.abspath(sys.argv[0])
     
     # Kısayol dizini: Linux standardı ~/.local/share/applications
-    apps_dir = str(Path.home() / ".local" / "share" / "applications")
+    apps_dir = str(applications_dir())
     Path(apps_dir).mkdir(parents=True, exist_ok=True)
     
     desktop_file_path = str(Path(apps_dir) / f"esgo_{game.safe_name()}.desktop")
@@ -393,6 +438,7 @@ def _prompt_proton_selection() -> str:
             if 0 <= idx < len(protons):
                 return protons[idx][1]
         except ValueError:
+            # Sayı değilse de aynı geçersiz-seçim mesajına düşülür.
             pass
     print("Geçersiz seçim.")
     return ""
@@ -784,7 +830,7 @@ def edit_game_ui(game: GameEntry) -> None:
             val = input("Yeni EXE yolu (Seçmek için 'sec'): ").strip().strip("\"'")
             if val.lower() == 'sec':
                  try:
-                     res = subprocess.run(["zenity", "--file-selection"], capture_output=True, text=True)
+                     res = run_capture(["zenity", "--file-selection"])
                      if res.returncode == 0: game.exe_path = res.stdout.strip()
                  except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
                      logger.warning(f"Zenity dosya secici baslatilamadi (edit EXE): {e}")
@@ -848,7 +894,7 @@ def menu_add_game_manual(games: list[GameEntry]):
     setup_path = ""
     if setup_input.lower() in ['sec', 's']:
         try:
-            res = subprocess.run(["zenity", "--file-selection", "--title=Kurulum Dosyasını Seç"], capture_output=True, text=True)
+            res = run_capture(["zenity", "--file-selection", "--title=Kurulum Dosyasını Seç"])
             if res.returncode == 0: setup_path = res.stdout.strip()
         except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:
             logger.warning(f"Zenity dosya secici baslatilamadi (setup): {e}")
@@ -880,7 +926,7 @@ def menu_add_game_manual(games: list[GameEntry]):
     final_exe = ""
     if exe_input.lower() in ['sec', 's']:
         try:
-            res = subprocess.run(["zenity", "--file-selection", "--title=Asıl Oyun EXE Dosyasını Seç"], capture_output=True, text=True)
+            res = run_capture(["zenity", "--file-selection", "--title=Asıl Oyun EXE Dosyasını Seç"])
             if res.returncode == 0: final_exe = res.stdout.strip()
             else: final_exe = setup_path # İptal edilirse setup yolunu kalsın (hata için)
         except (FileNotFoundError, OSError, subprocess.SubprocessError) as e:

@@ -9,11 +9,11 @@ oyun listeleme ve indirme işlemlerini yürütür.
 """
 
 import json
-import subprocess
 from typing import List
 
 from esgo.core import logger
 from esgo.core.i18n import _t
+from esgo.core.process_runner import run_capture, run_inherit
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
 
@@ -40,7 +40,7 @@ class NilePlatform(BasePlatform):
             print(f"[{_t('error')}] {_t('tool_missing_update')}")
             return False
         try:
-            res = subprocess.run([self.bin_path, "auth", "--status"], capture_output=True, text=True, timeout=10)
+            res = run_capture([self.bin_path, "auth", "--status"], timeout=10)
             return "true" in res.stdout.lower() and "loggedin" in res.stdout.lower()
         except Exception as e:
             logger.debug(f"Nile auth status kontrol hatasi: {e}")
@@ -57,7 +57,7 @@ class NilePlatform(BasePlatform):
         print(f"\n--- {_t('nile_login_title')} ---")
         print(_t("nile_login_hint"))
         try:
-            subprocess.run([self.bin_path, "auth", "--login"])
+            run_inherit([self.bin_path, "auth", "--login"])
             print(_t("nile_login_done"))
             logger.info("Amazon Games giris islemi tamamlandi.")
         except Exception as e:
@@ -73,7 +73,7 @@ class NilePlatform(BasePlatform):
 
         print(f"\n--- {_t('nile_logout_title')} ---")
         try:
-            subprocess.run([self.bin_path, "auth", "--logout"])
+            run_inherit([self.bin_path, "auth", "--logout"])
             print(_t("logout_success"))
             logger.info("Amazon Games oturumu kapatildi.")
         except Exception as e:
@@ -92,7 +92,7 @@ class NilePlatform(BasePlatform):
 
         print(f"\n{_t('nile_fetching_library')}")
         try:
-            res = subprocess.run([self.bin_path, "library", "list", "--json"], capture_output=True, text=True, timeout=30)
+            res = run_capture([self.bin_path, "library", "list", "--json"], timeout=30)
             data = json.loads(res.stdout.strip())
             if isinstance(data, list):
                 return [{"app_name": str(g.get("id")), "title": g.get("title")} for g in data if g.get("id")]
@@ -156,7 +156,7 @@ class NilePlatform(BasePlatform):
 
         print("\n" + _t("nile_uninstalling").format(app_name=app_name))
         try:
-            subprocess.run([self.bin_path, "uninstall", app_name], timeout=30)
+            run_inherit([self.bin_path, "uninstall", app_name], timeout=30)
             logger.info(f"Amazon oyunu kaldirildi: {app_name}")
         except Exception as e:
             logger.error(f"Nile kaldirma hatasi ({app_name}): {e}")

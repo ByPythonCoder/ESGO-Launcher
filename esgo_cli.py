@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional, List, Dict, TYPE_CHECKING
 
 from esgo.core import logger
-from esgo.core.config import load_config
+from esgo.core.config import EsgoConfig, load_config
 from esgo.core.library import load_games
 
 if TYPE_CHECKING:
@@ -53,6 +53,9 @@ def handle_platform_cli(platform_name: str, plat_instance: object, args: argpars
         elif platform_name == "GOG":
             from esgo.cli.installed_games import import_gog_games
             import_gog_games(games)
+        elif platform_name == "Steam":
+            from esgo.cli.installed_games import import_steam_games
+            import_steam_games(games)
         else:
             print(f"[UYARI] {platform_name} için içe aktarma desteği henüz yok.")
     else:
@@ -115,21 +118,262 @@ def _wait_download_task(task: "DownloadTask") -> None:
     else:
         print(f"[{task.status}] {task.progress} {task.eta}")
 
-def main() -> None:
+def _cmd_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """
-    ESGO Launcher komut satırı arayüzünün (CLI) ana giriş noktasıdır.
-
-    Bu fonksiyon, argparse kullanarak terminal üzerinden girilen tüm komutları (run, setting, list, vb.)
-    ayrıştırır ve ilgili modüllere yönlendirir. Hiçbir argüman verilmezse etkileşimli ana menüyü başlatır.
+    `help` komutunu işler: alt komut yardımı veya konu rehberi gösterir, sonra çıkar.
 
     Args:
-        None
+        args: Ayrıştırılmış argümanlar (`subcommand` alanı kullanılır).
+        parser: Alt ayrıştırıcılara erişmek için ana ayrıştırıcı.
+    """
+    if args.subcommand:
+        sub = parser._subparsers._group_actions[0].choices.get(args.subcommand)
+        if sub:
+            sub.print_help()
+        else:
+            from esgo.core.help_topics import get_topic, list_topics
+
+            from esgo.core.i18n import get_language
+
+            text = get_topic(args.subcommand, get_language())
+            if text:
+                print(text)
+            else:
+                print(f"[HATA] Bilinmeyen komut/konu: {args.subcommand}")
+                print("Konular: " + ", ".join(list_topics()))
+        sys.exit(0)
+    parser.print_help()
+    sys.exit(0)
+
+
+def _cmd_run(args: argparse.Namespace, config: EsgoConfig) -> None:
+    """
+    `run` komutunu işler: sorguyu kütüphanede bulup oyunu başlatır.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`query`, `exe`, `log`, `prefixclear`, `dry_run`).
+        config: Global ESGO yapılandırması (başlatıcıya devredilir).
+    """
+    games = load_games()
+    target = None
+
+    query_clean = args.query.strip()
+    if not query_clean:
+        print("[HATA] Boş sorgu girdiniz.")
+        sys.exit(1)
+
+    if query_clean.isdigit():
+        idx = int(query_clean) - 1
+        if 0 <= idx < len(games):
+            target = games[idx]
+    else:
+        query = query_clean.lower()
+        for game in games:
+            if query in game.name.lower():
+                target = game
+                break
+
+    if target:
+        is_patch = False
+        if args.exe:
+            target.exe_path = args.exe
+            is_patch = True
+        from esgo.runners.executor import launch_game
+        launch_game(target, config, use_logging=args.log, clear_prefix=args.prefixclear, dry_run=args.dry_run, is_patch=is_patch)
+    else:
+        print(f"[HATA] Oyun bulunamadı: {args.query}")
+        sys.exit(1)
+
+
+def _cmd_setting(args: argparse.Namespace) -> None:
+    """
+    `setting` komutunu işler: CLI alanları varsa uygular, yoksa düzenleme menüsü açar.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`index` ve isteğe bağlı güncelleme alanları).
+    """
+    games = load_games()
+    idx = args.index - 1
+    if 0 <= idx < len(games):
+        game = games[idx]
+        # CLI üzerinden gelen argümanlar var mı kontrol et (is not None ile boş stringleri de kabul ediyoruz)
+        cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id]
+        has_cli_update = any(p is not None for p in cli_params) or args.prefixclear or args.sandbox or args.no_sandbox
+
+        if has_cli_update:
+            if args.name is not None: game.name = args.name
+            if args.exe is not None: game.exe_path = args.exe
+            if args.proton is not None: game.custom_wine = args.proton
+            if args.prefix is not None: game.custom_prefix = args.prefix
+            if args.args is not None: game.arguments = args.args
+            if args.env is not None: game.env_vars = args.env
+            if args.umu_id is not None: game.umu_id = args.umu_id
+            if args.prefixclear: game.custom_prefix = ""
+            if args.sandbox: game.use_sandbox = True
+            if args.no_sandbox: game.use_sandbox = False
+
+            print(f"[BAŞARILI] '{game.name}' ayarları güncellendi.")
+            from esgo.core.library import save_games
+            save_games(games)
+        else:
+            # Argüman yoksa interaktif menüyü aç
+            from esgo.cli.installed_games import edit_game_ui
+            edit_game_ui(game)
+            from esgo.core.library import save_games
+            save_games(games)
+    else:
+        print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+
+
+def _cmd_uninstall(args: argparse.Namespace) -> None:
+    """
+    `uninstall` komutunu işler: oyunu kütüphaneden ve isteğe bağlı diskten kaldırır.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`index`, `force`, `delete_files`).
+    """
+    games = load_games()
+    idx = args.index - 1
+    if 0 <= idx < len(games):
+        from esgo.cli.installed_games import uninstall_game
+        uninstall_game(games, idx, force=args.force, delete_files=args.delete_files)
+    else:
+        print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+
+
+def _cmd_verify(args: argparse.Namespace) -> None:
+    """
+    `verify` komutunu işler: Epic oyununda bütünlük doğrulamasını ön planda izler.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`index`).
+    """
+    games = load_games()
+    idx = args.index - 1
+    if 0 <= idx < len(games):
+        game = games[idx]
+        if game.source == "epic" and game.platform_id:
+            from esgo.platforms.epic import EpicPlatform
+            task = EpicPlatform().verify_game(game.platform_id)
+            if task is not None:
+                _wait_download_task(task)
+        else:
+            print("[HATA] Şu anda sadece Epic Games (Legendary) oyunları doğrulanabilir.")
+    else:
+        print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+
+
+def _cmd_list() -> None:
+    """
+    `list` komutunu işler: kütüphanedeki tüm oyunları numaralarıyla basar.
+    """
+    games = load_games()
+    print(f"\n--- ESGO Oyun Kütüphanesi ({len(games)} Oyun) ---")
+    for i, game in enumerate(games):
+        print(f"{i+1}) {game.name} [{game.source.upper()}]")
+
+
+def _cmd_add() -> None:
+    """
+    `add` komutunu işler: yeni oyun ekleme sihirbazını açar.
+    """
+    from esgo.cli.installed_games import menu_add_game_manual
+    games = load_games()
+    menu_add_game_manual(games)
+
+
+def _cmd_kill(args: argparse.Namespace) -> None:
+    """
+    `kill` komutunu işler: ESGO ile başlayan oyunları listeler veya sonlandırır.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`target`, `kill_list`, `force`).
+    """
+    from esgo.core.game_tracker import list_active_games, kill_game_by_pid_file
+    active = list_active_games()
+
+    if args.kill_list or (not args.target and not active):
+        if not active:
+            print("[BİLGİ] ESGO tarafından başlatılmış aktif oyun bulunamadı.")
+        else:
+            print(f"\n--- ESGO Aktif Oyunlar ({len(active)}) ---")
+            for g in active:
+                orphan_tag = "[YETİM] " if g.get("orphan") else ""
+                alive_tag = "[ÇALIŞIYOR]" if g.get("alive") else "[KAPANDI]"
+                print(f"  {orphan_tag}{g.get('name', '?')} {alive_tag}")
+                print(f"       PID dosyası: {g.get('pid_file', '?')}")
+        sys.exit(0)
+
+    if not active:
+        print("[BİLGİ] Sonlandırılacak aktif oyun bulunamadı.")
+        sys.exit(0)
+
+    targets = _match_kill_targets(active, args.target)
+
+    if not targets:
+        print(f"[HATA] '{args.target}' ile eşleşen oyun bulunamadı.")
+        sys.exit(1)
+
+    for g in targets:
+        name = str(g.get("name") or "?")
+        pid_file = str(g.get("pid_file") or "")
+        if not pid_file:
+            print(f"[UYARI] '{name}' için PID dosyası yok, atlandı.")
+            continue
+        if not args.force:
+            ans = input(f"'{name}' sonlandırılsın mı? (e/H): ").strip().lower()
+            if ans != 'e':
+                print(f"[İPTAL] '{name}' atlandı.")
+                continue
+        killed = kill_game_by_pid_file(pid_file)
+        print(f"[SONLANDIRILDI] '{name}' — {killed} süreç öldürüldü.")
+
+
+def _cmd_menu(args: argparse.Namespace) -> None:
+    """
+    `menu` komutunu işler: bir oyunun aksiyon menüsünü doğrudan açar.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`index`).
+    """
+    games = load_games()
+    games.sort(key=lambda x: x.name.lower())
+    idx = args.index - 1
+    if 0 <= idx < len(games):
+        from esgo.cli.installed_games import _game_actions_menu
+        _game_actions_menu(games, idx)
+        from esgo.core.library import save_games
+        save_games(games)
+    else:
+        print(f"[HATA] Geçersiz oyun numarası: {args.index}. Toplam {len(games)} oyun var.")
+        sys.exit(1)
+
+
+def _cmd_update_tools(args: argparse.Namespace) -> None:
+    """
+    `update-tools` komutunu işler: platform araçlarını indirir/günceller.
+
+    Args:
+        args: Ayrıştırılmış argümanlar (`name`; boşsa tümü güncellenir).
+    """
+    from esgo.core.tool_downloader import download_tool
+    print("\n=== ESGO Araç Güncelleme Merkezi ===")
+    if args.name:
+        download_tool(args.name)
+    else:
+        tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
+        for t in tools:
+            download_tool(t)
+    print("\n[TAMAMLANDI] Araçlar kontrol edildi ve güncellendi.")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """
+    Tüm alt komutlarıyla birlikte CLI ayrıştırıcısını kurar.
 
     Returns:
-        None: Fonksiyon bir değer döndürmez, gerekirse doğrudan işletim sistemine çıkış yapar (sys.exit).
+        Yapılandırılmış `argparse.ArgumentParser` örneği.
     """
-    config = load_config() # i18n ve genel ayarları yükle
-    
     parser = argparse.ArgumentParser(
         description="ESGO Launcher CLI - Oyunlarınızı terminalden yönetin.",
         epilog="Örnekler:\n  python esgo_cli.py run 1\n  python esgo_cli.py setting 1\n  python esgo_cli.py list\n  python esgo_cli.py doctor",
@@ -223,6 +467,13 @@ def main() -> None:
     itch_parser.add_argument("--logout", action="store_true", help="Itch.io hesabından çıkış yapar")
     itch_parser.add_argument("--list", action="store_true", help="Kütüphanedeki oyunları listeler")
 
+    # Steam komutu
+    steam_parser = subparsers.add_parser("steam", help="Steam (Vapor) işlemlerini yönetir")
+    steam_parser.add_argument("--login", action="store_true", help="Steam hesabına giriş yapar")
+    steam_parser.add_argument("--logout", action="store_true", help="Steam hesabından çıkış yapar")
+    steam_parser.add_argument("--list", action="store_true", help="Kütüphanedeki oyunları listeler")
+    steam_parser.add_argument("--import", dest="import_games", action="store_true", help="Kurulu olan Steam oyunlarını ESGO'ya aktarır")
+
     # Menu komutu
     menu_parser = subparsers.add_parser("menu", help="Bir oyunun aksiyon menüsünü doğrudan açar")
     menu_parser.add_argument("index", type=int, help="Oyunun numarası (list çıktısındaki)")
@@ -236,170 +487,53 @@ def main() -> None:
     dead_parser.add_argument("--force", "-f", action="store_true", help="Onay sormadan temizle")
     dead_parser.add_argument("--include-games", action="store_true", help="Oyun indirme ve prefix klasörlerini de sil")
 
+    return parser
+
+
+def main() -> None:
+    """
+    ESGO Launcher komut satırı arayüzünün (CLI) ana giriş noktasıdır.
+
+    Bu fonksiyon, argparse kullanarak terminal üzerinden girilen tüm komutları (run, setting, list, vb.)
+    ayrıştırır ve ilgili modüllere yönlendirir. Hiçbir argüman verilmezse etkileşimli ana menüyü başlatır.
+
+    Args:
+        None
+
+    Returns:
+        None: Fonksiyon bir değer döndürmez, gerekirse doğrudan işletim sistemine çıkış yapar (sys.exit).
+    """
+    config = load_config() # i18n ve genel ayarları yükle
+    parser = _build_parser()
     args = parser.parse_args()
 
     if args.command == "help":
-        if args.subcommand:
-            sub = parser._subparsers._group_actions[0].choices.get(args.subcommand)
-            if sub:
-                sub.print_help()
-            else:
-                from esgo.core.help_topics import get_topic, list_topics
-
-                from esgo.core.i18n import get_language
-
-                text = get_topic(args.subcommand, get_language())
-                if text:
-                    print(text)
-                else:
-                    print(f"[HATA] Bilinmeyen komut/konu: {args.subcommand}")
-                    print("Konular: " + ", ".join(list_topics()))
-            sys.exit(0)
-        parser.print_help()
-        sys.exit(0)
+        _cmd_help(args, parser)
 
     if args.command == "run":
-        games = load_games()
-        target = None
-
-        query_clean = args.query.strip()
-        if not query_clean:
-            print("[HATA] Boş sorgu girdiniz.")
-            sys.exit(1)
-
-        if query_clean.isdigit():
-            idx = int(query_clean) - 1
-            if 0 <= idx < len(games):
-                target = games[idx]
-        else:
-            query = query_clean.lower()
-            for game in games:
-                if query in game.name.lower():
-                    target = game
-                    break
-        
-        if target:
-            is_patch = False
-            if args.exe:
-                target.exe_path = args.exe
-                is_patch = True
-            from esgo.runners.executor import launch_game
-            launch_game(target, config, use_logging=args.log, clear_prefix=args.prefixclear, dry_run=args.dry_run, is_patch=is_patch)
-        else:
-            print(f"[HATA] Oyun bulunamadı: {args.query}")
-            sys.exit(1)
+        _cmd_run(args, config)
 
     elif args.command == "setting":
-        games = load_games()
-        idx = args.index - 1
-        if 0 <= idx < len(games):
-            game = games[idx]
-            # CLI üzerinden gelen argümanlar var mı kontrol et (is not None ile boş stringleri de kabul ediyoruz)
-            cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id]
-            has_cli_update = any(p is not None for p in cli_params) or args.prefixclear or args.sandbox or args.no_sandbox
-            
-            if has_cli_update:
-                if args.name is not None: game.name = args.name
-                if args.exe is not None: game.exe_path = args.exe
-                if args.proton is not None: game.custom_wine = args.proton
-                if args.prefix is not None: game.custom_prefix = args.prefix
-                if args.args is not None: game.arguments = args.args
-                if args.env is not None: game.env_vars = args.env
-                if args.umu_id is not None: game.umu_id = args.umu_id
-                if args.prefixclear: game.custom_prefix = ""
-                if args.sandbox: game.use_sandbox = True
-                if args.no_sandbox: game.use_sandbox = False
-                
-                print(f"[BAŞARILI] '{game.name}' ayarları güncellendi.")
-                from esgo.core.library import save_games
-                save_games(games)
-            else:
-                # Argüman yoksa interaktif menüyü aç
-                from esgo.cli.installed_games import edit_game_ui
-                edit_game_ui(game)
-                from esgo.core.library import save_games
-                save_games(games)
-        else:
-            print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+        _cmd_setting(args)
 
     elif args.command == "uninstall":
-        games = load_games()
-        idx = args.index - 1
-        if 0 <= idx < len(games):
-            from esgo.cli.installed_games import uninstall_game
-            uninstall_game(games, idx, force=args.force, delete_files=args.delete_files)
-        else:
-            print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+        _cmd_uninstall(args)
 
     elif args.command == "verify":
-        games = load_games()
-        idx = args.index - 1
-        if 0 <= idx < len(games):
-            game = games[idx]
-            if game.source == "epic" and game.platform_id:
-                from esgo.platforms.epic import EpicPlatform
-                task = EpicPlatform().verify_game(game.platform_id)
-                if task is not None:
-                    _wait_download_task(task)
-            else:
-                print("[HATA] Şu anda sadece Epic Games (Legendary) oyunları doğrulanabilir.")
-        else:
-            print(f"[HATA] Geçersiz oyun numarası: {args.index}")
+        _cmd_verify(args)
 
     elif args.command == "list":
-        games = load_games()
-        print(f"\n--- ESGO Oyun Kütüphanesi ({len(games)} Oyun) ---")
-        for i, game in enumerate(games):
-            print(f"{i+1}) {game.name} [{game.source.upper()}]")
+        _cmd_list()
 
     elif args.command == "add":
-        from esgo.cli.installed_games import menu_add_game_manual
-        games = load_games()
-        menu_add_game_manual(games)
+        _cmd_add()
 
     elif args.command == "doctor":
         from esgo.cli.doctor import run_doctor
         run_doctor()
 
     elif args.command == "kill":
-        from esgo.core.game_tracker import list_active_games, kill_game_by_pid_file
-        active = list_active_games()
-
-        if args.kill_list or (not args.target and not active):
-            if not active:
-                print("[BİLGİ] ESGO tarafından başlatılmış aktif oyun bulunamadı.")
-            else:
-                print(f"\n--- ESGO Aktif Oyunlar ({len(active)}) ---")
-                for g in active:
-                    orphan_tag = "[YETİM] " if g.get("orphan") else ""
-                    alive_tag = "[ÇALIŞIYOR]" if g.get("alive") else "[KAPANDI]"
-                    print(f"  {orphan_tag}{g.get('name', '?')} {alive_tag}")
-                    print(f"       PID dosyası: {g.get('pid_file', '?')}")
-            sys.exit(0)
-
-        if not active:
-            print("[BİLGİ] Sonlandırılacak aktif oyun bulunamadı.")
-            sys.exit(0)
-
-        targets = _match_kill_targets(active, args.target)
-
-        if not targets:
-            print(f"[HATA] '{args.target}' ile eşleşen oyun bulunamadı.")
-            sys.exit(1)
-
-        for g in targets:
-            name = str(g.get("name") or "?")
-            pid_file = str(g.get("pid_file") or "")
-            if not pid_file:
-                print(f"[UYARI] '{name}' için PID dosyası yok, atlandı.")
-                continue
-            if not args.force:
-                ans = input(f"'{name}' sonlandırılsın mı? (e/H): ").strip().lower()
-                if ans != 'e':
-                    print(f"[İPTAL] '{name}' atlandı.")
-                    continue
-            killed = kill_game_by_pid_file(pid_file)
-            print(f"[SONLANDIRILDI] '{name}' — {killed} süreç öldürüldü.")
+        _cmd_kill(args)
 
     elif args.command == "downloads":
         from esgo.cli.downloads import menu_downloads
@@ -425,6 +559,10 @@ def main() -> None:
         from esgo.platforms.itch import ItchPlatform
         handle_platform_cli("Itch.io", ItchPlatform(), args)
 
+    elif args.command == "steam":
+        from esgo.platforms.steam import SteamPlatform
+        handle_platform_cli("Steam", SteamPlatform(), args)
+
     elif args.command == "settings":
         from esgo.cli.settings import menu_settings
         menu_settings()
@@ -434,28 +572,10 @@ def main() -> None:
         run_dead(force=args.force, include_games=args.include_games)
 
     elif args.command == "menu":
-        games = load_games()
-        games.sort(key=lambda x: x.name.lower())
-        idx = args.index - 1
-        if 0 <= idx < len(games):
-            from esgo.cli.installed_games import _game_actions_menu
-            _game_actions_menu(games, idx)
-            from esgo.core.library import save_games
-            save_games(games)
-        else:
-            print(f"[HATA] Geçersiz oyun numarası: {args.index}. Toplam {len(games)} oyun var.")
-            sys.exit(1)
+        _cmd_menu(args)
 
     elif args.command in ["update-tools", "update-package", "setup-tools"]:
-        from esgo.core.tool_downloader import download_tool
-        print("\n=== ESGO Araç Güncelleme Merkezi ===")
-        if args.name:
-            download_tool(args.name)
-        else:
-            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
-            for t in tools:
-                download_tool(t)
-        print("\n[TAMAMLANDI] Araçlar kontrol edildi ve güncellendi.")
+        _cmd_update_tools(args)
 
     else:
         # Argüman yoksa klasik menüyü başlat

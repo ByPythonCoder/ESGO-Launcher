@@ -19,8 +19,9 @@ import psutil  # type: ignore[import-untyped]
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
 from esgo.core.process_tracker import kill_all_wine_processes
+from esgo.core.xdg import esgo_config_dir
 
-ACTIVE_DIR: str = os.path.expanduser("~/.config/esgo/active")
+ACTIVE_DIR: str = str(esgo_config_dir() / "active")
 
 
 def _path(safe_name: str) -> str:

@@ -20,11 +20,12 @@ import signal
 import subprocess
 import threading
 import time
-from typing import List, Optional, Set, Tuple
+from typing import IO, List, Optional, Set, Tuple
 
 import psutil
 from esgo.core import logger
 from esgo.core.config import EsgoConfig
+from esgo.core.process_runner import run_capture, spawn_bytes
 from esgo.core.file_utils import safe_rmtree
 from esgo.models.game_model import GameEntry
 
@@ -642,8 +643,8 @@ def _setup_logging_file(game: GameEntry, config: EsgoConfig, env: dict[str, str]
             for old_log in existing_logs[:-4]:
                 try:
                     os.remove(old_log)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug(f"Eski log silinemedi ({old_log}): {exc}")
         with open(log_file, "w", encoding="utf-8") as f:
             f.write("=== ESGO Launcher Oyun Baslatma Logu ===\n")
             f.write(f"Oyun        : {game.name}\n")
@@ -755,6 +756,275 @@ def _apply_epic_wrapper(
     return cmd
 
 
+def _epic_legendary_path(game: GameEntry, is_epic_launch: bool) -> Optional[str]:
+    """
+    Epic başlatması için legendary ikili yolunu çözer.
+
+    Args:
+        game: Oyun kaydı.
+        is_epic_launch: Epic başlatma yolu aktif mi.
+
+    Returns:
+        Legendary yolu; Epic dışı başlatmada boş dizgi; Epic oyunu olup
+        araç yoksa None (çağıran başlatmayı durdurur).
+    """
+    if not (is_epic_launch and game.source == "epic"):
+        return ""
+    from esgo.core.tool_manager import get_tool_path
+
+    legendary = get_tool_path("legendary")
+    if not legendary:
+        msg = "[HATA] Epic oyunu başlatılamıyor: legendary aracı bulunamadı. 'esgo_cli.py update-tools legendary' komutunu çalıştırın."
+        print(msg)
+        logger.error(msg)
+        return None
+    return legendary
+
+
+def _build_steam_launch(game: GameEntry, env: dict[str, str]) -> Optional[List[str]]:
+    """
+    Steam oyununu vapor üzerinden başlatma komutunu kurar ve ortamı temizler.
+
+    vapor (Aurora motoru) Steam'in compatdata prefix'ini kendisi seçer;
+    ESGO'nun kendi Proton/prefix ortam değişkenleri miras bırakılmaz.
+
+    Args:
+        game: Oyun kaydı.
+        env: Temizlenecek ortam sözlüğü (yerinde değiştirilir).
+
+    Returns:
+        vapor başlatma komutu; vapor bulunamazsa veya argümanlar
+        ayrıştırılamazsa None (çağıran başlatmayı durdurur).
+    """
+    from esgo.core.tool_manager import get_tool_path
+
+    vapor = get_tool_path("vapor")
+    if not vapor:
+        msg = "[HATA] Steam oyunu başlatılamıyor: vapor aracı bulunamadı. Vapor binary'sini '~/.local/share/esgo/bin/vapor' altına kopyalayın veya PATH'e ekleyin (bkz. Aurora docs/CLI.md)."
+        print(msg)
+        logger.error(msg)
+        return None
+    # ESGO'nun kendi Proton/prefix ortamını vapor'a miras bırakma:
+    # vapor (Aurora motoru) Steam'in compatdata prefix'ini kendisi
+    # seçer; resmi Steam rotasında da ortamı Steam kurmalıdır.
+    for _key in (
+        "STEAM_COMPAT_DATA_PATH",
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+        "STEAM_COMPAT_APP_ID",
+        "STEAM_COMPAT_INSTALL_PATH",
+        "WINEPREFIX",
+        "DXVK_STATE_CACHE_PATH",
+        "VKD3D_SHADER_CACHE_PATH",
+        "__GL_SHADER_DISK_CACHE",
+        "__GL_SHADER_DISK_CACHE_PATH",
+        "WINEDEBUG",
+    ):
+        env.pop(_key, None)
+    cmd = [vapor, "launch", game.platform_id]
+    if game.arguments:
+        try:
+            cmd += ["--"] + shlex.split(game.arguments)
+        except ValueError as e:
+            msg = f"[HATA] Başlatma parametreleri okunamadı: {e}"
+            print(msg)
+            logger.error(msg)
+            return None
+    return cmd
+
+
+def _append_exe_and_args(
+    game: GameEntry, exe: str, is_epic_launch: bool, cmd: List[str]
+) -> Optional[str]:
+    """
+    Sanal masaüstü, EXE ve oyun argümanlarını komuta ekler; çalışma dizinini çözer.
+
+    Args:
+        game: Oyun kaydı (sanal masaüstü ve argüman ayarları buradan okunur).
+        exe: Çalıştırılabilir dosya yolu.
+        is_epic_launch: Epic başlatmasında EXE/argümanlar köprüye eklenmez.
+        cmd: Üzerine eklenecek komut listesi (yerinde değiştirilir).
+
+    Returns:
+        Oyunun çalışma dizini; argümanlar ayrıştırılamazsa None
+        (çağıran başlatmayı durdurur).
+    """
+    if game.use_virtual_desktop:
+        cmd.append("explorer")
+        cmd.append(f"/desktop=ESGO,{game.virtual_desktop_res}")
+
+    if not is_epic_launch:
+        cmd.append(exe)
+
+    if game.arguments:
+        try:
+            parsed_args = shlex.split(game.arguments)
+        except ValueError as e:
+            msg = f"[HATA] Başlatma parametreleri okunamadı: {e}"
+            print(msg)
+            logger.error(msg)
+            return None
+        if not is_epic_launch:
+            cmd.extend(parsed_args)
+
+    return os.path.dirname(exe) if exe and os.path.isfile(exe) else os.path.expanduser("~")
+
+
+def _apply_prelaunch_winetricks(
+    game: GameEntry, env: dict[str, str], prefix_path: str, proton_path: str
+) -> None:
+    """
+    Oyun başlamadan önce tanımlı winetricks paketlerini prefix'e kurar.
+
+    Args:
+        game: Oyun kaydı (`winetricks` alanı paket listesini içerir).
+        env: Ortam değişkenleri (prefix önceliği için okunur).
+        prefix_path: Çözümlenmiş prefix yolu (env'de yoksa yedek).
+        proton_path: Çözümlenmiş Proton/Wine yolu.
+    """
+    if not game.winetricks:
+        return
+    from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
+
+    if is_winetricks_available():
+        wt_packages = game.winetricks.split()
+        print(f"[Winetricks] Paketler kuruluyor: {game.winetricks}")
+        prefix_for_wt = env.get("WINEPREFIX") or env.get("STEAM_COMPAT_DATA_PATH") or prefix_path
+        success, msg = run_winetricks(prefix_for_wt, proton_path, packages=wt_packages)
+        if not success:
+            print(f"[UYARI] Winetricks başarısız: {msg}")
+        else:
+            print(f"[Winetricks] Tamamlandı.")
+    else:
+        print(f"[UYARI] winetricks sistemde bulunamadı, paketler atlanıyor.")
+
+
+def _print_verbose_launch(
+    game: GameEntry,
+    config: EsgoConfig,
+    proton_path: str,
+    prefix_path: str,
+    cmd: List[str],
+    env: dict[str, str],
+) -> None:
+    """
+    Başlatma öncesi araç/prefix/komut ve ortam özetini basar (verbose ise).
+
+    Args:
+        game: Oyun kaydı (Steam rotası tespiti için).
+        config: Global yapılandırma (`verbose_output` bayrağı buradan okunur).
+        proton_path: Çözümlenmiş Proton/Wine yolu.
+        prefix_path: Çözümlenmiş prefix yolu.
+        cmd: Çalıştırılacak tam komut.
+        env: Ortama uygulanacak değişkenler.
+    """
+    if not config.verbose_output:
+        return
+    if game.source == "steam":
+        print("Araç    : vapor (Aurora motoru)")
+        print("Prefix  : Steam compatdata (vapor belirler)")
+    else:
+        print(f"Araç    : {proton_path or 'Legendary varsayılanı'}")
+        print(f"Prefix  : {prefix_path}")
+    print(f"Komut   : {shlex.join(cmd)}")
+    for line in _format_env_lines(env):
+        print(line)
+    print()
+    print("Oyundan çıkmak veya zorla kapatmak için Ctrl+C'ye basabilirsiniz.")
+
+
+def _resolve_runner_command(
+    game: GameEntry,
+    config: EsgoConfig,
+    proton_path: str,
+    act_proton_path: str,
+    is_proton: bool,
+    prefix_path: str,
+    env: dict[str, str],
+    dry_run: bool,
+) -> Optional[List[str]]:
+    """
+    Yönteme göre temel başlatma komutunu kurar ve ortam değişkenlerini ayarlar.
+
+    Proton yoksa boş komut döner; umu-run seçilip bulunamazsa None döner
+    (çağıran başlatmayı durdurur). Prefix dizini dry-run dışında açılır.
+
+    Args:
+        game: Oyun kaydı (umu ID ve yöntem seçimi için).
+        config: Global yapılandırma (verbose ve yöntem çözümü için).
+        proton_path: Çözümlenmiş Proton/Wine kökü; boşsa komut kurulmaz.
+        act_proton_path: Çalıştırılacak proton/wine ikili yolu.
+        is_proton: Proton dalı aktif mi (değilse sistem wine dalı).
+        prefix_path: Çözümlenmiş prefix yolu.
+        env: Üzerine yazılacak ortam sözlüğü (yerinde değiştirilir).
+        dry_run: Önizleme modunda dizin açılışı atlanır.
+
+    Returns:
+        Temel komut listesi veya durdurma işareti olarak None.
+    """
+    if not proton_path:
+        return []
+    elif is_proton:
+        effective_method = _resolve_launch_method(game, config)
+
+        if effective_method == "umu-run":
+            # umu-run ile başlatma
+            umu_run_path = shutil.which("umu-run")
+            if not umu_run_path:
+                msg = "[HATA] umu-run bulunamadı! Lütfen sisteminize kurun: https://github.com/Open-Wine-Components/umu-launcher"
+                print(msg)
+                logger.error(msg)
+                return None
+
+            if prefix_path:
+                if not dry_run:
+                    os.makedirs(prefix_path, exist_ok=True)
+                env["WINEPREFIX"] = prefix_path
+
+            env["PROTONPATH"] = os.path.dirname(act_proton_path) if os.path.isfile(act_proton_path) else act_proton_path
+
+            if game.umu_id:
+                env["GAMEID"] = game.umu_id
+            else:
+                env["GAMEID"] = "umu-default"
+
+            if config.verbose_output: print("[BİLGİ] umu-run başlatıcısı kullanılıyor (Steam Linux Runtime konteynırı).")
+            return [umu_run_path]
+        else:
+            # Native Proton ile başlatma
+            if config.verbose_output: print("[BİLGİ] Native Proton başlatıcısı kullanılıyor.")
+
+            if prefix_path:
+                if not dry_run:
+                    os.makedirs(prefix_path, exist_ok=True)
+                env["STEAM_COMPAT_DATA_PATH"] = prefix_path
+
+            steam_path = os.path.expanduser("~/.local/share/Steam")
+            if not dry_run and not os.path.exists(steam_path):
+                try:
+                    os.makedirs(steam_path, exist_ok=True)
+                    if config.verbose_output: print("[BİLGİ] Steam klasörü bulunamadı, Proton için sahte bir dizin oluşturuldu.")
+                except Exception as e:
+                    logger.warning(f"Proton icin Steam klasoru olusturulamadi: {e}")
+
+            env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = steam_path
+
+            if game.umu_id:
+                env["STEAM_COMPAT_APP_ID"] = game.umu_id
+                if config.verbose_output: print(f"[BİLGİ] Oyun ID'si (STEAM_COMPAT_APP_ID) kullanılıyor: {game.umu_id}")
+            else:
+                env["STEAM_COMPAT_APP_ID"] = "0"
+            return [act_proton_path, "run"]
+
+    else:
+        # Sistem Wine
+        logger.info("Sistem wine'i ile calistiriliyor.")
+        if prefix_path:
+            if not dry_run:
+                os.makedirs(prefix_path, exist_ok=True)
+            env["WINEPREFIX"] = prefix_path
+        return [act_proton_path]
+
+
 def launch_game(
     game: GameEntry,
     config: EsgoConfig,
@@ -799,137 +1069,29 @@ def launch_game(
         return
     env = os.environ.copy()
     cmd: List[str] = []
-    legendary = ""
-    if is_epic_launch and game.source == "epic":
-        from esgo.core.tool_manager import get_tool_path
+    legendary = _epic_legendary_path(game, is_epic_launch)
+    if legendary is None:
+        return
 
-        legendary = get_tool_path("legendary")
-        if not legendary:
-            msg = "[HATA] Epic oyunu başlatılamıyor: legendary aracı bulunamadı. 'esgo_cli.py update-tools legendary' komutunu çalıştırın."
-            print(msg)
-            logger.error(msg)
-            return
-
-    if not proton_path:
-        cmd = []
-    elif is_proton:
-        effective_method = _resolve_launch_method(game, config)
-
-        if effective_method == "umu-run":
-            # umu-run ile başlatma
-            umu_run_path = shutil.which("umu-run")
-            if not umu_run_path:
-                msg = "[HATA] umu-run bulunamadı! Lütfen sisteminize kurun: https://github.com/Open-Wine-Components/umu-launcher"
-                print(msg)
-                logger.error(msg)
-                return
-
-            if prefix_path:
-                if not dry_run:
-                    os.makedirs(prefix_path, exist_ok=True)
-                env["WINEPREFIX"] = prefix_path
-
-            env["PROTONPATH"] = os.path.dirname(act_proton_path) if os.path.isfile(act_proton_path) else act_proton_path
-
-            if game.umu_id:
-                env["GAMEID"] = game.umu_id
-            else:
-                env["GAMEID"] = "umu-default"
-
-            cmd = [umu_run_path]
-            if config.verbose_output: print("[BİLGİ] umu-run başlatıcısı kullanılıyor (Steam Linux Runtime konteynırı).")
-        else:
-            # Native Proton ile başlatma
-            cmd = [act_proton_path, "run"]
-            if config.verbose_output: print("[BİLGİ] Native Proton başlatıcısı kullanılıyor.")
-
-            if prefix_path:
-                if not dry_run:
-                    os.makedirs(prefix_path, exist_ok=True)
-                env["STEAM_COMPAT_DATA_PATH"] = prefix_path
-
-            steam_path = os.path.expanduser("~/.local/share/Steam")
-            if not dry_run and not os.path.exists(steam_path):
-                try:
-                    os.makedirs(steam_path, exist_ok=True)
-                    if config.verbose_output: print("[BİLGİ] Steam klasörü bulunamadı, Proton için sahte bir dizin oluşturuldu.")
-                except Exception as e:
-                    logger.warning(f"Proton icin Steam klasoru olusturulamadi: {e}")
-
-            env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = steam_path
-
-            if game.umu_id:
-                env["STEAM_COMPAT_APP_ID"] = game.umu_id
-                if config.verbose_output: print(f"[BİLGİ] Oyun ID'si (STEAM_COMPAT_APP_ID) kullanılıyor: {game.umu_id}")
-            else:
-                env["STEAM_COMPAT_APP_ID"] = "0"
-
-    else:
-        # Sistem Wine
-        logger.info("Sistem wine'i ile calistiriliyor.")
-        cmd = [act_proton_path]
-        if prefix_path:
-            if not dry_run:
-                os.makedirs(prefix_path, exist_ok=True)
-            env["WINEPREFIX"] = prefix_path
+    resolved_cmd = _resolve_runner_command(
+        game, config, proton_path, act_proton_path, is_proton, prefix_path, env, dry_run
+    )
+    if resolved_cmd is None:
+        return
+    cmd = resolved_cmd
 
     _configure_launch_env(game, config, proton_path, is_proton, env, prefix_path, dry_run=dry_run)
 
-    if game.use_virtual_desktop:
-        cmd.append("explorer")
-        cmd.append(f"/desktop=ESGO,{game.virtual_desktop_res}")
-
-    if not is_epic_launch:
-        cmd.append(exe)
-
-    if game.arguments:
-        try:
-            parsed_args = shlex.split(game.arguments)
-        except ValueError as e:
-            msg = f"[HATA] Başlatma parametreleri okunamadı: {e}"
-            print(msg)
-            logger.error(msg)
-            return
-        if not is_epic_launch:
-            cmd.extend(parsed_args)
-
-    game_dir = os.path.dirname(exe) if exe and os.path.isfile(exe) else os.path.expanduser("~")
+    game_dir = _append_exe_and_args(game, exe, is_epic_launch, cmd)
+    if game_dir is None:
+        return
 
     if is_epic_launch:
         if game.source == "steam":
-            from esgo.core.tool_manager import get_tool_path
-
-            vapor = get_tool_path("vapor")
-            if not vapor:
-                msg = "[HATA] Steam oyunu başlatılamıyor: vapor aracı bulunamadı. Vapor binary'sini '~/.local/share/esgo/bin/vapor' altına kopyalayın veya PATH'e ekleyin (bkz. Aurora docs/CLI.md)."
-                print(msg)
-                logger.error(msg)
+            steam_cmd = _build_steam_launch(game, env)
+            if steam_cmd is None:
                 return
-            # ESGO'nun kendi Proton/prefix ortamını vapor'a miras bırakma:
-            # vapor (Aurora motoru) Steam'in compatdata prefix'ini kendisi
-            # seçer; resmi Steam rotasında da ortamı Steam kurmalıdır.
-            for _key in (
-                "STEAM_COMPAT_DATA_PATH",
-                "STEAM_COMPAT_CLIENT_INSTALL_PATH",
-                "STEAM_COMPAT_APP_ID",
-                "STEAM_COMPAT_INSTALL_PATH",
-                "WINEPREFIX",
-                "DXVK_STATE_CACHE_PATH",
-                "VKD3D_SHADER_CACHE_PATH",
-                "__GL_SHADER_DISK_CACHE",
-                "__GL_SHADER_DISK_CACHE_PATH",
-                "WINEDEBUG",
-            ):
-                env.pop(_key, None)
-            cmd = [vapor, "launch", game.platform_id]
-            if game.arguments:
-                try:
-                    cmd += ["--"] + shlex.split(game.arguments)
-                except ValueError as e:
-                    msg = f"[HATA] Başlatma parametreleri okunamadı: {e}"
-                    print(msg)
-                    logger.error(msg)
-                    return
+            cmd = steam_cmd
         else:
             cmd = _apply_epic_wrapper(game, config, proton_path, is_proton, prefix_path, act_proton_path, legendary, env)
             # Wrapper kendi prefix'ini (STEAM_COMPAT_DATA_PATH) atadıysa önbellekleri
@@ -952,20 +1114,8 @@ def launch_game(
     cmd = _apply_command_wrappers(cmd, game)
 
     # Winetricks: oyun başlamadan önce gerekli paketleri prefix'e kur
-    if game.winetricks and not dry_run and not is_epic_launch:
-        from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
-        if is_winetricks_available():
-            wt_packages = game.winetricks.split()
-            print(f"[Winetricks] Paketler kuruluyor: {game.winetricks}")
-            prefix_for_wt = env.get("WINEPREFIX") or env.get("STEAM_COMPAT_DATA_PATH") or prefix_path
-            proton_for_wt = proton_path
-            success, msg = run_winetricks(prefix_for_wt, proton_for_wt, packages=wt_packages)
-            if not success:
-                print(f"[UYARI] Winetricks başarısız: {msg}")
-            else:
-                print(f"[Winetricks] Tamamlandı.")
-        else:
-            print(f"[UYARI] winetricks sistemde bulunamadı, paketler atlanıyor.")
+    if not dry_run and not is_epic_launch:
+        _apply_prelaunch_winetricks(game, env, prefix_path, proton_path)
 
     env["_ESGO_PREFIX_PATH"] = prefix_path
     env["_ESGO_PROTON_PATH"] = act_proton_path
@@ -974,18 +1124,7 @@ def launch_game(
         _print_dry_run(game, cmd, env, prefix_path, proton_path, use_logging)
         return
 
-    if config.verbose_output:
-        if game.source == "steam":
-            print("Araç    : vapor (Aurora motoru)")
-            print("Prefix  : Steam compatdata (vapor belirler)")
-        else:
-            print(f"Araç    : {proton_path or 'Legendary varsayılanı'}")
-            print(f"Prefix  : {prefix_path}")
-        print(f"Komut   : {shlex.join(cmd)}")
-        for line in _format_env_lines(env):
-            print(line)
-        print()
-        print("Oyundan çıkmak veya zorla kapatmak için Ctrl+C'ye basabilirsiniz.")
+    _print_verbose_launch(game, config, proton_path, prefix_path, cmd, env)
 
     _run_process(cmd, env, game_dir, log_file, game.name, exe, game.safe_name(), config)
 
@@ -1114,7 +1253,7 @@ def _cleanup_orphans(game_exe: str, cwd: str, env: dict[str, str]) -> None:
 
             if kill_cmd:
                 try:
-                    res = subprocess.run(kill_cmd, env=kill_env, capture_output=True, text=True, timeout=3)
+                    res = run_capture(kill_cmd, env=kill_env, timeout=3)
                     if res.returncode == 0:
                         if env.get("_ESGO_VERBOSE", "1") == "1":
                             print("[TEMİZLİK] wineserver -k ile başarıyla kapatıldı.")
@@ -1167,8 +1306,9 @@ def _find_prefix_pids(prefix_path: str) -> Set[int]:
                     found.add(proc.pid)
             except Exception as cmd_err:
                 logger.debug(f"find_prefix cmdline hatasi: {cmd_err}")
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            pass
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess) as exc:
+            # Süreç tarama sırasında ölmüş/erişilemez olmuş olabilir; beklenen yarış.
+            logger.debug(f"find_prefix surec hatasi: {exc}")
     return found
 
 
@@ -1217,10 +1357,9 @@ def _kill_prefix_processes(prefix_path: str, tracked_pids: Optional[Set[int]] = 
     _kill_pids(kill_set)
     for wp_candidate in (os.path.abspath(prefix_path), str(Path(os.path.abspath(prefix_path)) / "pfx")):
         try:
-            subprocess.run(
+            run_capture(
                 ["wineserver", "-k"],
                 env={**os.environ, "WINEPREFIX": wp_candidate},
-                capture_output=True,
                 timeout=3,
             )
         except Exception as e:
@@ -1287,6 +1426,186 @@ def _kill_process_group(process: Optional[subprocess.Popen[bytes]]) -> None:
         logger.debug(f"kill_process_group hatasi: {e}")
 
 
+def _drain_crash_output(proc: subprocess.Popen[bytes], buf: List[str]) -> None:
+    """
+    Süreç çıktısını crash arabelleğine (son 200 satır) aktarır.
+
+    Args:
+        proc: Çıktısı okunacak süreç.
+        buf: Satırların biriktirileceği arabellek (yerinde değiştirilir).
+    """
+    try:
+        if proc.stdout:
+            for line in proc.stdout:
+                buf.append(line.decode("utf-8", errors="replace"))
+                if len(buf) > 200:
+                    buf.pop(0)
+    except (ValueError, IOError) as drain_err:
+        logger.debug(f"Output drain hatasi: {drain_err}")
+
+
+def _spawn_game_process(
+    cmd: List[str], env: dict[str, str], cwd: str, log_file: Optional[str]
+) -> Tuple[subprocess.Popen[bytes], Optional[IO[str]], List[str]]:
+    """
+    Oyun sürecini başlatır; log açıksa çıktıyı dosyaya, değilse arabelleğe bağlar.
+
+    Args:
+        cmd: Çalıştırılacak komut listesi.
+        env: Ortam değişkenleri.
+        cwd: Çalışma dizini.
+        log_file: Log dosyası yolu; verilirse süreç çıktısı oraya yazılır.
+
+    Returns:
+        (Süreç tutamacı, açık log tutamacı veya None, crash arabelleği) üçlüsü.
+
+    Raises:
+        OSError: Süreç başlatılamazsa (log tutamacı kapatılarak yayılır).
+    """
+    crash_buffer: List[str] = []
+    if log_file:
+        logger.info(f"Islem subprocess ile baslatiliyor. Hedef log dosyasi: {log_file}")
+        log_handle = open(log_file, "a", encoding="utf-8")
+        try:
+            process = spawn_bytes(cmd, env=env, cwd=cwd, stdout=log_handle)
+        except BaseException:
+            log_handle.close()
+            raise
+        return process, log_handle, crash_buffer
+    process = spawn_bytes(cmd, env=env, cwd=cwd)
+    threading.Thread(target=_drain_crash_output, args=(process, crash_buffer), daemon=True).start()
+    return process, None, crash_buffer
+
+
+def _wait_for_game_exit(process: subprocess.Popen[bytes], session_id: int) -> bool:
+    """
+    Oyun süreci bitene veya SIGTERM işareti gelene kadar oturumu izler.
+
+    Args:
+        process: İzlenen oyun süreci.
+        session_id: Sürecin oturum kimliği (tarama eşleşmesi için).
+
+    Returns:
+        SIGTERM işaretiyle çıkış olduysa True; süreç kendiliğinden bittiyse False.
+    """
+    while True:
+        if _SIGTERM_RECEIVED:
+            return True
+
+        try:
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            # Süre dolması normaldir: süreç hâlâ çalışıyor, döngü PID taramasıyla sürer.
+            pass
+
+        pids_in_session: Set[int] = set()
+        try:
+            for p in psutil.process_iter(["pid", "status"]):
+                try:
+                    if p.status() == psutil.STATUS_ZOMBIE:
+                        continue
+                    if os.getsid(p.pid) == session_id:
+                        pids_in_session.add(p.pid)
+                except (
+                    psutil.NoSuchProcess,
+                    ProcessLookupError,
+                    PermissionError,
+                    OSError,
+                    AttributeError,
+                ):
+                    # Süreç tarama sırasında ölmüş olabilir; KeyboardInterrupt
+                    # bilinçli olarak dıştaki temizlik handler'ına bırakılır.
+                    pass
+        except Exception as iter_err:
+            logger.debug(f"psutil iter hatasi: {iter_err}")
+
+        if not pids_in_session:
+            return False
+
+
+def _cleanup_sigterm_exit(process: Optional[subprocess.Popen[bytes]], env: dict[str, str]) -> None:
+    """
+    SIGTERM ile kapanışta süreç grubunu ve kalan wine süreçlerini temizler.
+
+    Args:
+        process: Sonlandırılacak oyun süreci (yoksa yalnızca toplu temizlik).
+        env: Ortam değişkenleri (verbose bayrağı için okunur).
+    """
+    from esgo.core.process_tracker import kill_all_wine_processes
+
+    try:
+        if env.get("_ESGO_VERBOSE", "1") == "1":
+            print(f"\n\n[BİLGİ] {_STOP_SIGNAL_NAME or 'SIGTERM'} alındı! Oyun sonlandırılıyor...")
+    except Exception:
+        # stdout kapanmış olabilir (örn. pipe kapandı); kapanış akışı
+        # bu çıktıdan bağımsız sürmelidir. Ctrl+C yayılır, finally temizler.
+        pass
+    logger.warning(f"{_STOP_SIGNAL_NAME or 'SIGTERM'} sinyali alindi. Tum surec grubu sonlandiriliyor.")
+    _kill_process_group(process)
+    cleaned = kill_all_wine_processes()
+    logger.warning(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
+    try:
+        if env.get("_ESGO_VERBOSE", "1") == "1":
+            print(f"[KAPATILDI] {_STOP_SIGNAL_NAME or 'SIGTERM'} ile oyun sonlandırıldı.")
+    except Exception:
+        # stdout kapanmış olabilir; kapanış akışı bu çıktıdan bağımsız sürmelidir.
+        pass
+
+
+def _finalize_normal_exit(
+    process: Optional[subprocess.Popen[bytes]],
+    log_file: Optional[str],
+    crash_buffer: List[str],
+    config: Optional[EsgoConfig],
+    game_name: str,
+    safe_name: str,
+    cmd: List[str],
+) -> None:
+    """
+    Normal kapanışta sonuç bildirir; hata çıkışında crash logu yazar.
+
+    Args:
+        process: Sonlanan oyun süreci (çıkış kodu buradan okunur).
+        log_file: Çıktı log dosyası yolu; varsa kapanış mesajına eklenir.
+        crash_buffer: Toplanan son süreç çıktıları (crash logu için).
+        config: Crash log dizini için yapılandırma (yoksa log yazılmaz).
+        game_name: Oyun adı (crash logu başlığı için).
+        safe_name: Crash log dosya adı öneki için güvenli oyun adı.
+        cmd: Çalıştırılan komut (crash logu kaydı için).
+    """
+    from esgo.core.process_tracker import kill_all_wine_processes
+
+    exit_info = f"CikisKodu: {process.returncode if process else '?'}"
+    if log_file:
+        logger.info(f"Oyun ve tum bagli surecler kapandi ({exit_info})")
+        print(f"[KAPANDI] Oyun başarıyla kapandı. İstatistikler kaydedildi. (Log: {log_file})")
+    else:
+        logger.info(f"Oyun ve tum bagli surecler kapandi ({exit_info})")
+        if process and process.returncode != 0 and crash_buffer:
+            crash_log = config.get_log_dir() if config else None
+            if crash_log:
+                os.makedirs(crash_log, exist_ok=True)
+                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                crash_file = str(Path(crash_log) / f"crash_{safe_name}_{ts}.log")
+                try:
+                    with open(crash_file, "w", encoding="utf-8") as cf:
+                        cf.write(f"Oyun: {game_name}\n")
+                        cf.write(f"Exit: {process.returncode}\n")
+                        cf.write(f"Komut: {shlex.join(cmd)}\n\n")
+                        cf.writelines(crash_buffer)
+                    logger.warning(f"Crash log kaydedildi: {crash_file} [{process.returncode}]")
+                    print(f"[UYARI] Oyun beklenmedik sekilde kapandi (kod: {process.returncode}).")
+                    print(f"       Crash log: {crash_file}")
+                except OSError as e:
+                    logger.error(f"Crash log yazilamadi: {e}")
+        else:
+            print("[KAPANDI] Oyun başarıyla kapandı. İstatistikler kaydedildi.")
+    cleaned = kill_all_wine_processes()
+    if cleaned:
+        logger.info(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
+        print(f"[TEMİZLİK] {cleaned} wine/proton süreci sonlandırıldı.")
+
+
 def _run_process(
     cmd: List[str],
     env: dict[str, str],
@@ -1327,39 +1646,7 @@ def _run_process(
         from esgo.core.process_tracker import kill_all_wine_processes, track_process
         from esgo.core.stats import StatsTracker
 
-        crash_buffer: List[str] = []
-        if log_file:
-            logger.info(f"Islem subprocess ile baslatiliyor. Hedef log dosyasi: {log_file}")
-            log_handle = open(log_file, "a", encoding="utf-8")
-            process = subprocess.Popen(
-                cmd,
-                env=env,
-                cwd=cwd,
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        else:
-            process = subprocess.Popen(
-                cmd,
-                env=env,
-                cwd=cwd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-
-            def _drain_output(proc: subprocess.Popen[bytes], buf: List[str]) -> None:
-                try:
-                    if proc.stdout:
-                        for line in proc.stdout:
-                            buf.append(line.decode("utf-8", errors="replace"))
-                            if len(buf) > 200:
-                                buf.pop(0)
-                except (ValueError, IOError) as drain_err:
-                    logger.debug(f"Output drain hatasi: {drain_err}")
-
-            threading.Thread(target=_drain_output, args=(process, crash_buffer), daemon=True).start()
+        process, log_handle, crash_buffer = _spawn_game_process(cmd, env, cwd, log_file)
 
         session_id = process.pid
 
@@ -1384,39 +1671,9 @@ def _run_process(
         tracker_th.daemon = True
         tracker_th.start()
 
-        while True:
-            if _SIGTERM_RECEIVED:
-                force_cleanup = True
-                sigterm_self = True
-                break
-
-            try:
-                process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                pass
-
-            pids_in_session: Set[int] = set()
-            try:
-                for p in psutil.process_iter(["pid", "status"]):
-                    try:
-                        if p.status() == psutil.STATUS_ZOMBIE:
-                            continue
-                        if os.getsid(p.pid) == session_id:
-                            pids_in_session.add(p.pid)
-                    except (
-                        psutil.NoSuchProcess,
-                        ProcessLookupError,
-                        PermissionError,
-                        OSError,
-                        AttributeError,
-                        KeyboardInterrupt,
-                    ):
-                        pass
-            except Exception as iter_err:
-                logger.debug(f"psutil iter hatasi: {iter_err}")
-
-            if not pids_in_session:
-                break
+        sigterm_self = _wait_for_game_exit(process, session_id)
+        if sigterm_self:
+            force_cleanup = True
 
         if not sigterm_self and not force_cleanup:
             if _fallback_track(
@@ -1434,56 +1691,16 @@ def _run_process(
                 logger.warning("Istatistik izleyicisi zamaninda kapanmadi; kayit eksik olabilir.")
 
         if sigterm_self:
-            try:
-                if env.get("_ESGO_VERBOSE", "1") == "1":
-                    print(f"\n\n[BİLGİ] {_STOP_SIGNAL_NAME or 'SIGTERM'} alındı! Oyun sonlandırılıyor...")
-            except BaseException:
-                pass
-            logger.warning(f"{_STOP_SIGNAL_NAME or 'SIGTERM'} sinyali alindi. Tum surec grubu sonlandiriliyor.")
-            _kill_process_group(process)
-            cleaned = kill_all_wine_processes()
-            logger.warning(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
-            try:
-                if env.get("_ESGO_VERBOSE", "1") == "1":
-                    print(f"[KAPATILDI] {_STOP_SIGNAL_NAME or 'SIGTERM'} ile oyun sonlandırıldı.")
-            except BaseException:
-                pass
+            _cleanup_sigterm_exit(process, env)
         elif not force_cleanup:
-            exit_info = f"CikisKodu: {process.returncode}"
-            if log_file:
-                logger.info(f"Oyun ve tum bagli surecler kapandi ({exit_info})")
-                print(f"[KAPANDI] Oyun başarıyla kapandı. İstatistikler kaydedildi. (Log: {log_file})")
-            else:
-                logger.info(f"Oyun ve tum bagli surecler kapandi ({exit_info})")
-                if process.returncode != 0 and crash_buffer:
-                    crash_log = config.get_log_dir() if config else None
-                    if crash_log:
-                        os.makedirs(crash_log, exist_ok=True)
-                        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                        crash_file = str(Path(crash_log) / f"crash_{safe_name}_{ts}.log")
-                        try:
-                            with open(crash_file, "w", encoding="utf-8") as cf:
-                                cf.write(f"Oyun: {game_name}\n")
-                                cf.write(f"Exit: {process.returncode}\n")
-                                cf.write(f"Komut: {shlex.join(cmd)}\n\n")
-                                cf.writelines(crash_buffer)
-                            logger.warning(f"Crash log kaydedildi: {crash_file} [{process.returncode}]")
-                            print(f"[UYARI] Oyun beklenmedik sekilde kapandi (kod: {process.returncode}).")
-                            print(f"       Crash log: {crash_file}")
-                        except OSError as e:
-                            logger.error(f"Crash log yazilamadi: {e}")
-                else:
-                    print("[KAPANDI] Oyun başarıyla kapandı. İstatistikler kaydedildi.")
-            cleaned = kill_all_wine_processes()
-            if cleaned:
-                logger.info(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
-                print(f"[TEMİZLİK] {cleaned} wine/proton süreci sonlandırıldı.")
+            _finalize_normal_exit(process, log_file, crash_buffer, config, game_name, safe_name, cmd)
 
     except KeyboardInterrupt:
         force_cleanup = True
         try:
             print("\n\n[BİLGİ] Zorla kapatma sinyali (Ctrl+C) alındı! Oyun kapatılıyor...")
-        except BaseException:
+        except Exception:
+            # stdout kapanmış olabilir; ikinci Ctrl+C yayılır ve finally temizliği çalışır.
             pass
         logger.warning("Zorla kapatma (Ctrl+C) sinyali alindi. Tum surec grubu sonlandiriliyor.")
         _kill_process_group(process)
@@ -1495,7 +1712,8 @@ def _run_process(
         logger.warning(f"Zorla kapatma sonrasi toplu wine temizligi: {cleaned} surec.")
         try:
             print("[KAPATILDI] Zorla kapatma işlemi tamamlandı.")
-        except BaseException:
+        except Exception:
+            # stdout kapanmış olabilir; zorla kapanış akışı bu çıktıdan bağımsız sürmelidir.
             pass
 
     except Exception as e:
@@ -1516,6 +1734,67 @@ def _run_process(
                 log_handle.close()
             except Exception as close_err:
                 logger.debug(f"Log handle kapatma hatasi: {close_err}")
+
+
+def _run_and_log_prefix_process(
+    cmd: List[str],
+    env: dict[str, str],
+    config: EsgoConfig,
+    *,
+    log_stem: str,
+    exe_label: str,
+    prefix_label: str,
+    wine_label: str,
+    error_context: str,
+    kill_context: str,
+) -> None:
+    """
+    Prefix sürecini başlatır, çıktısını log dosyasına aktarır ve bekler.
+
+    `run_in_installation_prefix` ve `run_in_game_prefix` ortak kuyruğudur:
+    log başlığı yazılır, süreç yeni oturumda başlatılır, satırlar loga
+    aktarılır; Ctrl+C'de süreç grubu SIGTERM ile sonlandırılır.
+
+    Args:
+        cmd: Çalıştırılacak komut listesi.
+        env: Alt süreç ortam değişkenleri.
+        config: Log dizini çözümü için ESGO yapılandırması.
+        log_stem: Log dosya adı öneki (`<stem>_<zaman>.log`).
+        exe_label: Log başlığına yazılacak EXE yolu.
+        prefix_label: Log başlığına yazılacak prefix yolu.
+        wine_label: Log başlığına yazılacak Wine/Proton yolu.
+        error_context: Genel hata loglarında kullanılacak bağlam adı.
+        kill_context: Ctrl+C sonlandırma loglarında kullanılacak bağlam adı.
+    """
+    process: Optional[subprocess.Popen[bytes]] = None
+    try:
+        log_dir = config.get_log_dir()
+        os.makedirs(log_dir, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_file = str(Path(log_dir) / f"{log_stem}_{ts}.log")
+        with open(log_file, "w", encoding="utf-8") as f:
+            f.write(f"EXE: {exe_label}\n")
+            f.write(f"Prefix: {prefix_label}\n")
+            f.write(f"Wine: {wine_label}\n\n")
+
+        process = spawn_bytes(cmd, env=env)
+        with open(log_file, "a", encoding="utf-8") as f:
+            if process.stdout:
+                for line in process.stdout:
+                    f.write(line.decode("utf-8", errors="replace"))
+
+        process.wait()
+        print(f"[KAPANDI] İşlem tamamlandı. (Log: {log_file})")
+    except KeyboardInterrupt:
+        print("\n[İPTAL] Kullanıcı tarafından durduruldu.")
+        if process:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            except Exception as kill_err:
+                logger.debug(f"{kill_context} kill hatasi: {kill_err}")
+    except Exception as e:
+        print(f"[HATA] Çalıştırılırken sorun oluştu: {e}")
+        logger.error(f"{error_context} hatasi: {e}")
 
 
 def run_in_installation_prefix(executable_path: str, config: EsgoConfig, dry_run: bool = False) -> None:
@@ -1558,7 +1837,7 @@ def run_in_installation_prefix(executable_path: str, config: EsgoConfig, dry_run
             wineboot_path = "wineboot"
         print("[BİLGİ] Yeni prefix başlatılıyor (wineboot)...")
         try:
-            subprocess.run([wineboot_path, "-u"], env=env, capture_output=True, timeout=120)
+            run_capture([wineboot_path, "-u"], env=env, timeout=120)
             print("[BİLGİ] Prefix hazır.")
         except Exception as wb_err:
             logger.debug(f"wineboot calistirma hatasi: {wb_err}")
@@ -1574,41 +1853,17 @@ def run_in_installation_prefix(executable_path: str, config: EsgoConfig, dry_run
         return
 
     print(f"\n[SİSTEM] '{os.path.basename(executable_path)}' installation prefix'inde başlatılıyor...")
-    process: Optional[subprocess.Popen[bytes]] = None
-    try:
-        log_dir = config.get_log_dir()
-        os.makedirs(log_dir, exist_ok=True)
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_file = str(Path(log_dir) / f"installation_{ts}.log")
-        with open(log_file, "w", encoding="utf-8") as f:
-            f.write(f"EXE: {executable_path}\n")
-            f.write(f"Prefix: {prefix_path}\n")
-            f.write(f"Wine: {soda_wine}\n\n")
-
-        process = subprocess.Popen(
-            cmd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        with open(log_file, "a", encoding="utf-8") as f:
-            if process.stdout:
-                for line in process.stdout:
-                    f.write(line.decode("utf-8", errors="replace"))
-
-        process.wait()
-        print(f"[KAPANDI] İşlem tamamlandı. (Log: {log_file})")
-    except KeyboardInterrupt:
-        print("\n[İPTAL] Kullanıcı tarafından durduruldu.")
-        if process:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-            except Exception as kill_err:
-                logger.debug(f"Installation process kill hatasi: {kill_err}")
-    except Exception as e:
-        print(f"[HATA] Çalıştırılırken sorun oluştu: {e}")
-        logger.error(f"run_in_installation_prefix hatasi: {e}")
+    _run_and_log_prefix_process(
+        cmd,
+        env,
+        config,
+        log_stem="installation",
+        exe_label=executable_path,
+        prefix_label=prefix_path,
+        wine_label=soda_wine,
+        error_context="run_in_installation_prefix",
+        kill_context="Installation process",
+    )
 
 
 def run_in_game_prefix(game: GameEntry, executable_path: str, config: EsgoConfig, dry_run: bool = False) -> None:
@@ -1681,42 +1936,17 @@ def run_in_game_prefix(game: GameEntry, executable_path: str, config: EsgoConfig
         return
 
     print(f"\n[SİSTEM] '{os.path.basename(executable_path)}' {game.name} prefix'inde başlatılıyor...")
-    process: Optional[subprocess.Popen[bytes]] = None
-    try:
-        log_dir = config.get_log_dir()
-        os.makedirs(log_dir, exist_ok=True)
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_name = game.safe_name()
-        log_file = str(Path(log_dir) / f"{safe_name}_prefix_{ts}.log")
-        with open(log_file, "w", encoding="utf-8") as f:
-            f.write(f"EXE: {executable_path}\n")
-            f.write(f"Prefix: {display_path}\n")
-            f.write(f"Wine: {act_wine}\n\n")
-
-        process = subprocess.Popen(
-            cmd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        with open(log_file, "a", encoding="utf-8") as f:
-            if process.stdout:
-                for line in process.stdout:
-                    f.write(line.decode("utf-8", errors="replace"))
-
-        process.wait()
-        print(f"[KAPANDI] İşlem tamamlandı. (Log: {log_file})")
-    except KeyboardInterrupt:
-        print("\n[İPTAL] Kullanıcı tarafından durduruldu.")
-        if process:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-            except Exception as kill_err:
-                logger.debug(f"Game prefix process kill hatasi: {kill_err}")
-    except Exception as e:
-        print(f"[HATA] Çalıştırılırken sorun oluştu: {e}")
-        logger.error(f"run_in_game_prefix hatasi: {e}")
+    _run_and_log_prefix_process(
+        cmd,
+        env,
+        config,
+        log_stem=f"{game.safe_name()}_prefix",
+        exe_label=executable_path,
+        prefix_label=display_path,
+        wine_label=act_wine,
+        error_context="run_in_game_prefix",
+        kill_context="Game prefix process",
+    )
 
 
 class GameExecutor:

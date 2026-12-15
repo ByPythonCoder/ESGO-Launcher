@@ -4,11 +4,14 @@
 """
 Platform Soyut Temel Sınıfı (BasePlatform).
 
-Tüm oyun platformu adaptörlerinin (Epic, GOG, Amazon, Itch) uygulaması gereken
+Tüm oyun platformu adaptörlerinin (Epic, GOG, Amazon, Itch, Steam) uygulaması gereken
 ortak arayüz metodlarını (kimlik doğrulama, oyun listeleme, kurma, kaldırma, doğrulama) tanımlar.
 """
 
-from typing import List
+from typing import TYPE_CHECKING, List, Optional
+
+if TYPE_CHECKING:
+    from esgo.core.download_manager import DownloadTask
 
 
 class BasePlatform:
@@ -75,12 +78,16 @@ class BasePlatform:
         """
         raise NotImplementedError
 
-    def verify_game(self, app_name: str) -> None:
+    def verify_game(self, app_name: str) -> Optional["DownloadTask"]:
         """
         Oyun dosyalarının bütünlüğünü doğrular ve eksik/bozuk dosyaları onarır.
 
         Args:
             app_name (str): Doğrulanacak oyunun platform tanımlayıcısı.
+
+        Returns:
+            Optional[DownloadTask]: Kuyruğa eklenen doğrulama görevi;
+                platform desteklemiyorsa None.
         """
         raise NotImplementedError
 

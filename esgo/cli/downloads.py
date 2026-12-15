@@ -22,6 +22,7 @@ import select
 import sys
 from typing import Optional
 
+from esgo.core import logger
 from esgo.core.download_manager import DownloadManager, DownloadTask
 from esgo.core.i18n import _t
 
@@ -312,14 +313,15 @@ def _run_sub_prompt_cooked(action: str, dm: DownloadManager, tasks: list[Downloa
             try:
                 input(f"\n{_t('press_enter_continue')}")
             except (KeyboardInterrupt, EOFError):
+                # Kullanıcı Enter beklemeden çıktı; terminal finally'de geri yüklenir.
                 pass
     finally:
         import tty
 
         try:
             tty.setcbreak(fd)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            logger.debug(f"Terminal geri yuklenemedi: {exc}")
 
 
 def _menu_loop_dynamic(dm: DownloadManager) -> None:
@@ -373,8 +375,8 @@ def menu_downloads() -> None:
             try:
                 _menu_loop_dynamic(dm)
                 return
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                logger.debug(f"Dinamik menu acilamadi, statik menuye dusuluyor: {exc}")
         _menu_loop_static(dm)
     except KeyboardInterrupt:
         print()

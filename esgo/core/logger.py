@@ -17,6 +17,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Callable, Optional
 
+from esgo.core.xdg import esgo_log_dir
+
 _LOG_DIR_CACHE: Optional[str] = None
 _logger = logging.getLogger("ESGO")
 _logger.setLevel(logging.DEBUG)
@@ -39,7 +41,7 @@ def _get_log_dir() -> str:
     if _LOG_DIR_CACHE:
         return _LOG_DIR_CACHE
 
-    log_dir = str(Path.home() / ".config" / "esgo" / "logs")
+    log_dir = str(esgo_log_dir())
     try:
         os.makedirs(log_dir, exist_ok=True)
         test_file = str(Path(log_dir) / ".write_test")

@@ -17,6 +17,7 @@ from typing import List
 from esgo.core import logger
 from esgo.core.config import CONFIG_DIR, load_config
 from esgo.core.tool_manager import USER_BIN_DIR as TOOLS_DIR
+from esgo.core.xdg import applications_dir, esgo_log_dir
 
 
 def _size_label(path: str) -> str:
@@ -81,13 +82,13 @@ def _collect_targets(include_games: bool = False) -> dict[str, object]:
     base_log = str(Path(__file__).resolve().parents[1] / ".logs")
     if os.path.isdir(base_log):
         log_dirs.add(os.path.abspath(base_log))
-    fallback_log = str(Path.home() / ".config" / "esgo" / "logs")
+    fallback_log = str(esgo_log_dir())
     if os.path.isdir(fallback_log):
         log_dirs.add(os.path.abspath(fallback_log))
     for ld in sorted(log_dirs):
         targets[f"Log klasoru ({Path(ld).name})"] = ld
 
-    shortcuts = glob.glob(str(Path.home() / ".local" / "share" / "applications" / "esgo_*.desktop"))
+    shortcuts = glob.glob(str(applications_dir() / "esgo_*.desktop"))
     if shortcuts:
         targets["Masaustu kisayollari"] = os.path.commonpath(shortcuts) if len(shortcuts) > 1 else shortcuts[0]  # pathlib ile uyumlu, ortak atayı korur
         targets["_shortcuts_list"] = shortcuts

@@ -12,11 +12,11 @@ import configparser
 import json
 import os
 import re
-import subprocess
 from typing import Callable, List, Optional, Tuple
 
 from esgo.core import logger
 from esgo.core.i18n import _t
+from esgo.core.process_runner import run_capture, run_inherit
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
 
@@ -201,7 +201,7 @@ class EpicPlatform(BasePlatform):
             print(f"[{_t('error')}] {_t('tool_missing_update')}")
             return False
         try:
-            res = subprocess.run([self.bin_path, "status"], capture_output=True, text=True, timeout=10)
+            res = run_capture([self.bin_path, "status"], timeout=10)
             if "<not logged in>" in res.stdout:
                 return False
             return "Epic account:" in res.stdout or "Logged in as" in res.stdout or "Account:" in res.stdout
@@ -222,9 +222,9 @@ class EpicPlatform(BasePlatform):
         print(f"\n--- {_t('epic_login_title')} ---")
         print(_t("epic_login_hint"))
         try:
-            result = subprocess.run([self.bin_path, "auth"])
-            if result.returncode != 0:
-                print(f"\n[{_t('error')}] Legendary auth işlemi başarısız oldu (hata kodu: {result.returncode}).")
+            returncode = run_inherit([self.bin_path, "auth"])
+            if returncode != 0:
+                print(f"\n[{_t('error')}] Legendary auth işlemi başarısız oldu (hata kodu: {returncode}).")
                 print("       Alternatif çözüm: Tarayıcıda Epic Games'e giriş yaptıktan sonra,")
                 print("       redirect olan sayfadan 'authorizationCode' değerini kopyalayıp")
                 print(f"       şu komutu çalıştırın: {self.bin_path} auth --code <KOD>")
@@ -245,7 +245,7 @@ class EpicPlatform(BasePlatform):
 
         print(f"\n--- {_t('epic_logout_title')} ---")
         try:
-            subprocess.run([self.bin_path, "auth", "--delete"])
+            run_inherit([self.bin_path, "auth", "--delete"])
             print(_t("logout_success"))
             logger.info("Epic Games oturumu kapatildi.")
         except Exception as e:
@@ -264,7 +264,7 @@ class EpicPlatform(BasePlatform):
 
         print(_t("epic_fetching_library"))
         try:
-            res = subprocess.run([self.bin_path, "list", "--json"], capture_output=True, text=True, timeout=30)
+            res = run_capture([self.bin_path, "list", "--json"], timeout=30)
             m = re.search(r"\[.*\]", res.stdout, re.DOTALL)
             if m:
                 data = json.loads(m.group(0))
@@ -285,7 +285,7 @@ class EpicPlatform(BasePlatform):
             return []
 
         try:
-            res = subprocess.run([self.bin_path, "list-installed", "--json"], capture_output=True, text=True, timeout=30)
+            res = run_capture([self.bin_path, "list-installed", "--json"], timeout=30)
             m = re.search(r"\[.*\]", res.stdout, re.DOTALL)
             if m:
                 data = json.loads(m.group(0))
@@ -379,7 +379,7 @@ class EpicPlatform(BasePlatform):
 
         print("\n" + _t("epic_uninstalling").format(app_name=app_name))
         try:
-            subprocess.run([self.bin_path, "uninstall", app_name, "-y"], timeout=30)
+            run_inherit([self.bin_path, "uninstall", app_name, "-y"], timeout=30)
             logger.info(f"Epic oyunu kaldirildi: {app_name}")
         except Exception as e:
             logger.error(f"Epic kaldirma hatasi ({app_name}): {e}")

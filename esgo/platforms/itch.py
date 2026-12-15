@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import urllib.request
 from typing import List, Optional
 
@@ -20,6 +19,7 @@ from esgo.core import logger
 from esgo.core.cli_utils import get_single_char
 from esgo.core.config import load_config
 from esgo.core.i18n import _t
+from esgo.core.process_runner import run_capture, run_inherit
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
 
@@ -46,7 +46,7 @@ class ItchPlatform(BasePlatform):
             print(f"[{_t('error')}] {_t('tool_missing_update')}")
             return False
         try:
-            res = subprocess.run([self.bin_path, "login"], input="n\n", capture_output=True, text=True, timeout=10)
+            res = run_capture([self.bin_path, "login"], timeout=10, input_text="n\n")
             combined = res.stdout + res.stderr
             return "Already logged in" in combined or "valid" in combined
         except Exception as e:
@@ -63,7 +63,7 @@ class ItchPlatform(BasePlatform):
 
         print(f"\n--- Itch.io (Butler) {_t('btn_login')} ---")
         try:
-            subprocess.run([self.bin_path, "login"])
+            run_inherit([self.bin_path, "login"])
             logger.info("Itch.io login islemi tamamlandi.")
         except Exception as e:
             logger.error(f"Itch login hatasi: {e}")
@@ -77,7 +77,7 @@ class ItchPlatform(BasePlatform):
             return
 
         try:
-            subprocess.run([self.bin_path, "logout"])
+            run_inherit([self.bin_path, "logout"])
             print(f"\n[{_t('info')}] {_t('logout_success')}")
             logger.info("Itch.io oturumu kapatildi.")
         except Exception as e:

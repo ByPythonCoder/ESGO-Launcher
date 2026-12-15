@@ -15,6 +15,7 @@ import subprocess
 from typing import List, Optional, Tuple
 
 from esgo.core import logger
+from esgo.core.process_runner import run_inherit
 
 _HAS_WINETRICKS: bool = shutil.which("winetricks") is not None
 
@@ -77,10 +78,10 @@ def run_winetricks(
     try:
         logger.info(f"Winetricks baslatiliyor: {cmd} (Prefix: {prefix_path})")
         if use_gui:
-            subprocess.run(cmd, env=env)
+            run_inherit(cmd, env=env)
         else:
             try:
-                subprocess.run(cmd, env=env, timeout=1800)
+                run_inherit(cmd, env=env, timeout=1800)
             except subprocess.TimeoutExpired:
                 logger.error("Winetricks isleme devam edemedi (Zaman Asimi - 30 Dk).")
                 return (

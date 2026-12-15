@@ -29,7 +29,7 @@ class GameEntry:
         custom_prefix (str): Özel Wineprefix dizin yolu (boşsa global kütüphane prefix'i kullanılır).
         arguments (str): Oyuna iletilecek ek komut satırı argümanları.
         env_vars (str): Oyuna aktarılacak özel ortam değişkenleri (örn: 'KEY=VAL FOO=BAR').
-        source (str): Oyunun kaynağı ('manual', 'epic', 'gog', 'amazon', 'itch').
+        source (str): Oyunun kaynağı ('manual', 'epic', 'gog', 'amazon', 'itch', 'steam').
         platform_id (str): Platforma özgü benzersiz tanımlayıcı (Epic app_name, GOG ID vb.).
         umu_id (str): UMU / ProtonFixes veritabanı ID'si (örn: '10010').
         winetricks (str): Oyun başlatılmadan önce prefix'e kurulacak Winetricks paketleri.

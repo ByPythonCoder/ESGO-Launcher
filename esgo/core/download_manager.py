@@ -27,8 +27,10 @@ from typing import Callable, List, Optional, Tuple
 
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
+from esgo.core.process_runner import spawn_text_stream
+from esgo.core.xdg import esgo_config_dir
 
-DOWNLOADS_FILE: str = os.path.expanduser("~/.config/esgo/downloads.json")
+DOWNLOADS_FILE: str = str(esgo_config_dir() / "downloads.json")
 
 _PENDING_STATUS: str = "Yarım"
 _DONE_STATUS: str = "Tamamlandı"
@@ -380,15 +382,7 @@ class DownloadTask:
         except (OSError, ValueError, TypeError) as e:
             logger.warning(f"Baslangic on-kontrolu atlandi ({self.name}): {e}")
         try:
-            self.process = subprocess.Popen(
-                self.cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                universal_newlines=True,
-                start_new_session=True,
-            )
+            self.process = spawn_text_stream(self.cmd)
             threading.Thread(target=self._monitor, daemon=True).start()
             logger.info(f"Indirme baslatildi: {self.name} ({self.source})")
         except (OSError, ValueError) as e:

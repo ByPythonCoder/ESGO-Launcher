@@ -18,9 +18,10 @@ from typing import Optional
 from esgo.core import logger
 from esgo.core.file_utils import create_file_backup, safe_json_save
 from esgo.core.i18n import set_language
+from esgo.core.xdg import esgo_config_dir, esgo_log_dir
 
-# Verilerin saklanacağı ana dizin (Linux XDG: ~/.config/esgo) — pathlib ile
-CONFIG_DIR: str = str(Path.home() / ".config" / "esgo")
+# Verilerin saklanacağı ana dizin (XDG: $XDG_CONFIG_HOME/esgo veya ~/.config/esgo)
+CONFIG_DIR: str = str(esgo_config_dir())
 CONFIG_FILE: str = str(Path(CONFIG_DIR) / "config.json")
 
 # Loglar ve geçici dosyalar için ana dizin tespiti — pathlib ile
@@ -76,7 +77,7 @@ class EsgoConfig:
             Path(test_file).unlink(missing_ok=True)
             return base_log
         except (OSError, IOError):
-            fallback = str(Path.home() / ".config" / "esgo" / "logs")
+            fallback = str(esgo_log_dir())
             return fallback
 
 

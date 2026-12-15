@@ -16,9 +16,10 @@ import sys
 from typing import Optional
 
 from esgo.core import logger
+from esgo.core.xdg import esgo_bin_dir
 
-# ESGO'nun araçlarını saklayacağı kullanıcı dizini
-USER_BIN_DIR: str = str(Path.home() / ".local" / "share" / "esgo" / "bin")
+# ESGO'nun araçlarını saklayacağı kullanıcı dizini (XDG: $XDG_DATA_HOME/esgo/bin)
+USER_BIN_DIR: str = str(esgo_bin_dir())
 
 if getattr(sys, "frozen", False):
     INTERNAL_DIR: str = getattr(sys, "_MEIPASS", "")

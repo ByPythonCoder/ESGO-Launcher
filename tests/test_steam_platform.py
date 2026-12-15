@@ -6,6 +6,7 @@
 import json
 from types import SimpleNamespace
 
+import esgo.core.process_runner as pr
 import esgo.platforms.steam as steam_mod
 from esgo.platforms.steam import SteamPlatform
 
@@ -36,7 +37,7 @@ def test_get_games_maps_app_id_to_app_name(monkeypatch) -> None:
     """`--json list` çıktısı app_name/title sözlüklerine çevrilir."""
     captured: list = []
     payload = json.dumps([{"app_id": 730, "name": "Counter-Strike 2"}, {"app_id": 440, "name": "Team Fortress 2"}])
-    monkeypatch.setattr(steam_mod.subprocess, "run", _fake_run(payload, captured))
+    monkeypatch.setattr(pr.subprocess, "run", _fake_run(payload, captured))
     games = _platform().get_games()
     assert games == [
         {"app_name": "730", "title": "Counter-Strike 2"},
@@ -49,7 +50,7 @@ def test_achievements_parsing(monkeypatch) -> None:
     """Başarım JSON'ı olduğu gibi döner, komut doğru kurulur."""
     captured: list = []
     payload = json.dumps({"app_id": 261550, "name": "Bannerlord", "unlocked": 1, "total": 2, "achievements": []})
-    monkeypatch.setattr(steam_mod.subprocess, "run", _fake_run(payload, captured))
+    monkeypatch.setattr(pr.subprocess, "run", _fake_run(payload, captured))
     data = _platform().achievements("261550")
     assert data is not None and data["unlocked"] == 1
     assert captured[0][1:] == ["--json", "achievements", "261550"]
@@ -58,7 +59,7 @@ def test_achievements_parsing(monkeypatch) -> None:
 def test_cloud_sync_constructions_keep_flag(monkeypatch) -> None:
     """cloud_sync keep bayrağını komuta ekler, çıkış kodunu döndürür."""
     captured: list = []
-    monkeypatch.setattr(steam_mod.subprocess, "run", _fake_run("", captured))
+    monkeypatch.setattr(pr.subprocess, "run", _fake_run("", captured))
     assert _platform().cloud_sync("261550", "keep-local") == 0
     assert captured[0] == ["/bin/vapor", "cloud-sync", "261550", "--keep-local"]
     captured.clear()
@@ -70,7 +71,7 @@ def test_search_parsing(monkeypatch) -> None:
     """Arama JSON listesi olduğu gibi döner."""
     captured: list = []
     payload = json.dumps([{"app_id": 730, "name": "Counter-Strike 2", "windows": True}])
-    monkeypatch.setattr(steam_mod.subprocess, "run", _fake_run(payload, captured))
+    monkeypatch.setattr(pr.subprocess, "run", _fake_run(payload, captured))
     items = _platform().search("Counter-Strike")
     assert items and items[0]["app_id"] == 730
     assert captured[0][1:] == ["--json", "search", "Counter-Strike"]

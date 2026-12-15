@@ -16,6 +16,7 @@ from functools import lru_cache
 from typing import List, Set, Tuple
 
 from esgo.core import logger
+from esgo.core.xdg import esgo_bin_dir
 
 
 @lru_cache(maxsize=1)
@@ -44,7 +45,7 @@ def get_installed_protons() -> List[Tuple[str, str]]:
         os.path.expanduser("~/.local/share/Steam/steamapps/common"),
         os.path.expanduser("~/.steam/root/steamapps/common"),
         os.path.expanduser("~/.steam/steam/steamapps/common"),
-        os.path.expanduser("~/.local/share/esgo/bin"),
+        str(esgo_bin_dir()),
     ]
 
     found: List[Tuple[str, str]] = []

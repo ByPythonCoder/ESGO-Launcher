@@ -23,6 +23,7 @@ from esgo.core import logger
 from esgo.core.config import CONFIG_DIR, load_config
 from esgo.core.file_utils import safe_json_save
 from esgo.core.i18n import _t
+from esgo.core.process_runner import run_capture
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
 
@@ -191,7 +192,7 @@ class GogPlatform(BasePlatform):
         print(f"\n{_t('gog_verifying_login')}")
         cmd = [self.bin_path, "--auth-config-path", self.auth_file, "auth", "--code", code]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            res = run_capture(cmd, timeout=30)
             if res.returncode == 0:
                 print(f"[{_t('success')}] {_t('gog_login_success')}")
                 logger.info("GOG giris basarili.")
@@ -445,7 +446,7 @@ class GogPlatform(BasePlatform):
         for install_path in self._candidate_install_dirs():
             try:
                 cmd = [self.bin_path, "--auth-config-path", self.auth_file, "import", install_path]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+                res = run_capture(cmd, timeout=12)
                 if res.returncode != 0:
                     continue
                 data = self._parse_import_output(res.stdout)

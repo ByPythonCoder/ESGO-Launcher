@@ -16,6 +16,7 @@ from typing import List, Tuple
 
 from esgo.core import logger
 from esgo.core.cli_utils import get_number_or_q
+from esgo.core.xdg import esgo_log_dir
 from esgo.core.i18n import _t
 
 _MAX_LISTED: int = 20
@@ -33,7 +34,7 @@ def _candidate_log_dirs() -> List[str]:
     Returns:
         List[str]: Mevcut log dizin yolları.
     """
-    dirs: List[str] = [str(Path.home() / ".config" / "esgo" / "logs")]
+    dirs: List[str] = [str(esgo_log_dir())]
     try:
         from esgo.core.config import load_config
 
@@ -163,6 +164,7 @@ def menu_logs() -> None:
             try:
                 input(f"\n{_t('press_enter_continue')}")
             except (KeyboardInterrupt, EOFError):
+                # Kullanıcı beklemeden menüye döner; bu bir hata değil, çıkış seçimidir.
                 pass
         else:
             print(f"[{_t('error')}] {_t('error_invalid_choice')}")

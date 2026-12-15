@@ -143,8 +143,9 @@ def get_pids_by_exe(
                 cmdline = proc.cmdline() or []
                 if cmdline and exe_name in " ".join(cmdline).lower():
                     pids.add(p_pid)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+                # Süreç tarama sırasında ölmüş olabilir; beklenen yarış durumu.
+                logger.debug(f"cmdline okunamadi (pid={p_pid}): {exc}")
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return pids
