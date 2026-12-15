@@ -63,7 +63,7 @@ class StatsTracker:
                     data: dict[str, object] = json.load(f)
                     if isinstance(data, dict):
                         return data
-            except Exception as e:
+            except (json.JSONDecodeError, OSError, ValueError, TypeError, UnicodeDecodeError) as e:
                 logger.warning(f"Istatistik dosyasi okunamadi ({self.stats_file}), sifirlaniyor: {e}")
         return {"games": {}}
 
@@ -77,7 +77,7 @@ class StatsTracker:
         try:
             safe_json_save(self.stats_file, self.data)
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.error(f"Istatistik kaydedilemedi ({self.stats_file}): {e}")
             return False
 

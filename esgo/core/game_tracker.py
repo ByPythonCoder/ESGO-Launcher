@@ -18,6 +18,7 @@ import psutil  # type: ignore[import-untyped]
 
 from esgo.core import logger
 from esgo.core.file_utils import safe_json_save
+from esgo.core.process_tracker import kill_all_wine_processes
 
 ACTIVE_DIR: str = os.path.expanduser("~/.config/esgo/active")
 
@@ -104,7 +105,7 @@ def list_active_games() -> list[dict[str, object]]:
             games.append(data)
         except json.JSONDecodeError as e:
             logger.warning(f"Bozuk PID dosyasi ({fpath}): {e}")
-        except Exception as e:
+        except (OSError, ValueError, TypeError, UnicodeDecodeError) as e:
             logger.warning(f"PID dosyasi okunamadi ({fpath}): {e}")
 
     return games
@@ -146,14 +147,13 @@ def kill_game_by_pid_file(fpath: str) -> int:
     try:
         with open(fpath, "r", encoding="utf-8") as f:
             data: dict[str, object] = json.load(f)
-    except Exception as e:
+    except (OSError, json.JSONDecodeError, ValueError, TypeError, UnicodeDecodeError) as e:
         logger.warning(f"Kill icin PID dosyasi okunamadi ({fpath}): {e}")
         return 0
 
     sid = int(data.get("sid", 0))
     exe = str(data.get("exe", ""))
     prefix = str(data.get("prefix", ""))
-    killed = 0
     killed_pids: set[int] = set()
 
     if sid:
@@ -162,9 +162,7 @@ def kill_game_by_pid_file(fpath: str) -> int:
                 if proc.status() == psutil.STATUS_ZOMBIE:
                     continue
                 if os.getsid(proc.pid) == sid:
-                    proc.kill()
                     killed_pids.add(proc.pid)
-                    killed += 1
             except (psutil.NoSuchProcess, psutil.AccessDenied, OSError) as e:
                 logger.debug(f"SID bazli kill atlandi: {e}")
 
@@ -178,24 +176,33 @@ def kill_game_by_pid_file(fpath: str) -> int:
             pname = (proc.info.get("name") or "").lower()
 
             if exe and exe.lower() in cmdline:
-                proc.kill()
-                killed += 1
+                killed_pids.add(proc.pid)
                 continue
             if prefix and prefix.lower() in cmdline:
-                proc.kill()
-                killed += 1
+                killed_pids.add(proc.pid)
                 continue
             if pname in ("wine", "wine64", "wineserver") and prefix:
                 try:
                     penv = proc.environ() or {}
                     wp = penv.get("WINEPREFIX") or penv.get("STEAM_COMPAT_DATA_PATH")
                     if wp and os.path.abspath(wp).lower() == os.path.abspath(prefix).lower():
-                        proc.kill()
-                        killed += 1
+                        killed_pids.add(proc.pid)
                 except (psutil.AccessDenied, psutil.ZombieProcess, OSError) as env_err:
                     logger.debug(f"Wine process env okunamadi: {env_err}")
         except (psutil.NoSuchProcess, psutil.AccessDenied) as proc_err:
             logger.debug(f"Process kill taramasinda atlandi: {proc_err}")
+
+    # SIGKILL yerine önce SIGTERM: oyun ayarları ve DXVK/VKD3D shader
+    # önbellekleri diske yazılabilsin; kalanlara reap_pids SIGKILL uygular.
+    killed = 0
+    if killed_pids:
+        from esgo.core.download_manager import reap_pids
+
+        killed = reap_pids(sorted(killed_pids))
+
+    cleaned = kill_all_wine_processes()
+    if cleaned:
+        logger.info(f"Kill sonrasi toplu wine temizligi: {cleaned} surec.")
 
     try:
         os.remove(fpath)

@@ -109,7 +109,7 @@ def load_config() -> EsgoConfig:
         except json.JSONDecodeError as e:
             logger.warning(f"Config dosyasi bozuk JSON iceriyor: {e}. Varsayilanlar yukleniyor.")
             print(f"[UYARI] Config dosyası bozuk JSON içeriyor: {e}. Varsayılanlar yükleniyor.")
-        except Exception as e:
+        except (OSError, ValueError, TypeError, UnicodeDecodeError) as e:
             logger.warning(f"Config dosyasi okunamadi: {e}. Varsayilanlar yukleniyor.")
             print(f"[UYARI] Config dosyası okunamadı: {e}. Varsayılanlar yükleniyor.")
 
@@ -138,7 +138,7 @@ def save_config(config: EsgoConfig) -> bool:
         logger.info(f"Ayarlar basariyla kaydedildi: {CONFIG_FILE}")
         print(f"[BİLGİ] Ayarlar başarıyla kaydedildi: {CONFIG_FILE}")
         return True
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.error(f"Ayarlar kaydedilemedi ({CONFIG_FILE}): {e}")
         print(f"[HATA] Ayarlar kaydedilemedi: {e}")
         return False

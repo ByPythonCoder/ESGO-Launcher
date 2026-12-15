@@ -24,6 +24,12 @@ GAMES_FILE: str = str(Path(CONFIG_DIR) / "installed_games.json")
 
 # GameEntry alanlarını modül düzeyinde önbellekle (her load_games çağrısında hesaplamayı önler)
 _GAME_ENTRY_FIELDS: frozenset[str] = frozenset(f.name for f in fields(GameEntry))
+_GAME_ENTRY_STR_FIELDS: frozenset[str] = frozenset(
+    f.name for f in fields(GameEntry) if f.type is str
+)
+_GAME_ENTRY_BOOL_FIELDS: frozenset[str] = frozenset(
+    f.name for f in fields(GameEntry) if f.type is bool
+)
 
 _GAMES_CACHE: Optional[list[GameEntry]] = None
 
@@ -55,11 +61,23 @@ def load_games() -> list[GameEntry]:
                         print("[UYARI] Geçersiz oyun kaydı atlandı.")
                         continue
                     filtered = {k: v for k, v in item.items() if k in _GAME_ENTRY_FIELDS}
-                    games.append(GameEntry(**filtered))
+                    # Elle/önceki sürümlerle bozulmuş tipleri normalize et:
+                    # name=None gibi değerler aksi halde sıralamada çöküyordu.
+                    for key in _GAME_ENTRY_STR_FIELDS:
+                        if key in filtered and not isinstance(filtered[key], str):
+                            filtered[key] = "" if filtered[key] is None else str(filtered[key])
+                    for key in _GAME_ENTRY_BOOL_FIELDS:
+                        if key in filtered:
+                            filtered[key] = bool(filtered[key])
+                    try:
+                        games.append(GameEntry(**filtered))
+                    except (TypeError, ValueError) as rec_err:
+                        logger.warning(f"Gecersiz oyun kaydi atlandi: {rec_err}")
+                        print(f"[UYARI] Geçersiz oyun kaydı atlandı: {rec_err}")
         except json.JSONDecodeError as e:
             logger.warning(f"Oyun kutuphanesi bozuk JSON iceriyor, onarim deneniyor: {e}")
             print(f"[UYARI] Oyun kütüphanesi bozuk JSON içeriyor, onarım deneniyor: {e}")
-        except Exception as e:
+        except (OSError, ValueError, TypeError, UnicodeDecodeError) as e:
             logger.warning(f"Oyun kutuphanesi okunamadi: {e}")
             print(f"[UYARI] Oyun kütüphanesi okunamadı: {e}")
 
@@ -89,7 +107,7 @@ def save_games(games: list[GameEntry]) -> bool:
         _GAMES_CACHE = games
         logger.info(f"Oyun kutuphanesi kaydedildi ({len(games)} oyun).")
         return True
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.error(f"Oyun kutuphanesi kaydedilemedi: {e}")
         print(f"[HATA] Oyun kütüphanesi kaydedilemedi: {e}")
         return False

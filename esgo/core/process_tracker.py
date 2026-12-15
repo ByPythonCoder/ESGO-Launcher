@@ -10,8 +10,9 @@ adı üzerinden izleyerek oturum başlangıç ve bitiş zamanlarını hesaplar.
 
 import datetime
 import os
+import signal
 import time
-from typing import Optional, Set
+from typing import List, Optional, Set
 
 import psutil
 
@@ -24,7 +25,8 @@ _TRACK_TIMEOUT: int = 12 * 3600  # 12 saat
 
 # Hızlı eşleştirme için bilinen Wine/Proton süreç adları
 _WINE_PROCESS_NAMES: frozenset[str] = frozenset({
-    "wine", "wine64", "wineserver", "winedbg",
+    "wine", "wine64", "wineserver", "wineserver64", "winedbg",
+    "wineboot", "winecfg", "umu-run",
     "winedevice.exe", "plugplay.exe", "services.exe",
 })
 
@@ -148,8 +150,83 @@ def get_pids_by_exe(
     return pids
 
 
-def track_process(
-    exe_path: str,
+def is_wine_related(name: str, cmdline: List[str]) -> bool:
+    """
+    Sürecin Wine/Proton ailesinden olup olmadığını ad ve komut satırına bakarak belirler.
+
+    Yorumlayıcı öneki toleranslıdır (`python3 .../proton run` eşleşir).
+    Argüman içindeki "wine" geçişleri (örn. `nvim winecfg.txt`) eşleşmez;
+    yalnızca çalıştırılabilir konumuna (ilk parça + proton betiği) bakılır.
+
+    Args:
+        name (str): Süreç adı.
+        cmdline (List[str]): Komut satırı parçaları.
+
+    Returns:
+        bool: Wine/Proton ailesindense True.
+    """
+    if (name or "").lower() in _WINE_PROCESS_NAMES:
+        return True
+    parts: List[str] = [str(c) for c in (cmdline or [])]
+    if not parts:
+        return False
+    if "wine" in os.path.basename(parts[0]).lower() or os.path.basename(parts[0]).lower() == "umu-run":
+        return True
+    if len(parts) > 1 and os.path.basename(parts[1]).lower() in ("proton", "umu-run"):
+        return True
+    return False
+
+
+def find_wine_pids() -> Set[int]:
+    """
+    Çalışan tüm Wine/Proton ailesi süreçlerinin PID'lerini döndürür.
+
+    Zombiler ve çağıran sürecin kendisi hariçtir.
+
+    Returns:
+        Set[int]: Eşleşen PID kümesi.
+    """
+    found: Set[int] = set()
+    me: int = os.getpid()
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            info = proc.info
+            pid = info.get("pid")
+            if pid is None or pid == me:
+                continue
+            if not is_wine_related(str(info.get("name") or ""), info.get("cmdline") or []):
+                continue
+            try:
+                if proc.status() == psutil.STATUS_ZOMBIE:
+                    continue
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                continue
+            found.add(pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+    return found
+
+
+def kill_all_wine_processes() -> int:
+    """
+    Tüm Wine/Proton süreçlerini SIGTERM ile, kalanları SIGKILL ile sonlandırır.
+
+    Bilinçli olarak geniştir: prefix/SID ayrımı yapmaz. Eşzamanlı çalışan
+    başka wine oyunları veya wine uygulamaları da sonlanır.
+
+    Returns:
+        int: Sinyal gönderilen süreç sayısı.
+    """
+    from esgo.core.download_manager import reap_pids
+
+    pids: Set[int] = find_wine_pids()
+    if not pids:
+        return 0
+    logger.warning(f"Toplu wine temizligi: {len(pids)} surec sonlandiriliyor.")
+    return reap_pids(sorted(pids))
+
+
+def track_process(    exe_path: str,
     poll_interval: int = 2,
     session_id: Optional[int] = None,
     cwd: str = "",

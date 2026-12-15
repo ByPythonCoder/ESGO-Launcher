@@ -73,7 +73,7 @@ def safe_json_save(file_path: str, data: object, indent: int = 4) -> None:
 
         os.chmod(temp_path, file_mode)
         os.replace(temp_path, file_path)
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
