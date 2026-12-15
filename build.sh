@@ -53,16 +53,20 @@ fi
 echo "[1/3] Eski build artefaktları temizleniyor..."
 rm -rf build dist
 
-# 4. Build işlemi
-echo "[2/3] PyInstaller çalıştırılıyor... (bir dakika sürebilir)"
+# 4. Build işlemi (CLI + GUI ayrı binary)
+echo "[2/3] PyInstaller çalıştırılıyor... (birkaç dakika sürebilir)"
+_build_spec() {
+    if [[ "$PI" == *" -m "* ]]; then
+        # shellcheck disable=SC2086
+        $PY -m PyInstaller --clean $1
+    else
+        "$PI" --clean $1
+    fi
+}
 if [[ -f "esgo.spec" ]]; then
     echo "[BİLGİ] esgo.spec bulundu — spec üzerinden build ediliyor."
     # spec içindeki hiddenimports/datas güncel olmalı
-    if [[ "$PI" == *" -m "* ]]; then
-        $PY -m PyInstaller --clean esgo.spec
-    else
-        "$PI" --clean esgo.spec
-    fi
+    _build_spec esgo.spec
 else
     echo "[BİLGİ] esgo.spec yok — CLI argümanlarıyla build ediliyor."
     if [[ "$PI" == *" -m "* ]]; then
@@ -88,3 +92,4 @@ else
     echo "[HATA] Build başarısız — dist/esgo oluşturulamadı."
     exit 1
 fi
+

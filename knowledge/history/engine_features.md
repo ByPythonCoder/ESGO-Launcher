@@ -1,4 +1,86 @@
 # Engine Features
+- 2026-12-15: GUI tamamen kaldırıldı (LEVEL 1)
+  - `esgo/gui/` paketi, `esgo_gui.py`, `esgo-gui.spec`, `esgo gui` komutu ve GUI testleri silindi; `build.sh` artık yalnızca CLI binary'si (`dist/esgo`) derler. ESGO yalnızca CLI'dır. (2026-10-12/14 GUI kayıtları bu yüzden kaldırıldı.)
+  - Doğrulama: `py_compile` OK + `pytest 90 passed` + `dist/esgo --help` smoke ✅
+- 2026-12-10: Güvenilirlik turu — 9 düzeltme (LEVEL 3)
+  - `runners/executor.py`: istatistik thread'i normal kapanışta `join(6s)` (kısa oturum kaydı yarışı); yeni `_apply_shader_cache_env()` (dry-run dizin açmaz, prefix boşsa `WINEPREFIX`/`STEAM_COMPAT_DATA_PATH`'ten türetir, Epic wrapper sonrası tekrar uygulanır); log başlığı artık `UMU_LOG`/`WINEDEBUG`'ı gerçek değerleriyle gösterir; `_kill_pids` SIGKILL öncesi 3 sn grace; Ctrl+C mesajı gerçek sinyal adını kullanır.
+  - `core/game_tracker.py`: `kill_game_by_pid_file` doğrudan SIGKILL yerine `reap_pids` (SIGTERM→bekle→SIGKILL) kullanır; oyun ayarları ve DXVK/VKD3D shader cache flush kaybı giderildi.
+  - `core/library.py`: kayıt bazlı hata izolasyonu + str/bool tip normalizasyonu (`name=None` gibi değerlerde sıralama çökmesi önlendi).
+  - `platforms/gog.py`: token dosyası yazımından sonra `chmod 0600` (refresh token dünya-okunur kalıyordu).
+  - `core/download_manager.py`: `reap_pids` artık sinyal gönderilen benzersiz PID sayısını döndürür (TERM'de ölenler "0 süreç" görünmüyordu).
+  - Doğrulama: `py_compile` OK + `pytest 106 passed` (5 yeni test: dry-run, prefix fallback, 2 kütüphane yükleme; bilinen flaky download testi tekrarında geçti) ✅
+- 2026-12-10: VKD3D shader önbelleği (LEVEL 1)
+  - DX12/VKD3D-Proton oyunları için `vkd3d_cache` dizini prefix altında açılır, `VKD3D_SHADER_CACHE_PATH` setdefault ile yazılır; kullanıcı/ortam değeri korunur ve dry-run listesinde görünür.
+  - Sebep: DX12 oyunlarında (örn. Shadow of the Tomb Raider) pipeline derlemeleri oturumlar arası saklanmayınca tekrarlayan takılmalar oluşuyordu; DXVK/GL cache ile aynı desen uygulandı.
+  - Doğrulama: `py_compile` OK + `pytest 102 passed` (ilk turda bilinen flaky `test_download_persistence` düştü, tek test ve tam tur tekrarında geçti) ✅
+- 2026-10-15: Başlatmada değişken görünürlüğü (LEVEL 2)
+  - `_format_env_lines()` (saf, testli): konsola verbose blok + log dosyası başlığına aynı liste; yeni cache anahtarları dry-run listesine eklendi.
+  - Doğrulama: `pytest 102 passed` (2 tur; ilk turda tek flaky hata) ✅
+- 2026-10-15: Shader önbellek env'leri (LEVEL 2)
+  - `DXVK_STATE_CACHE_PATH` + `__GL_SHADER_DISK_CACHE( _PATH)` prefix altına yazılır, dizinler açılır; kullanıcı/ortam değeri korunur (setdefault).
+  - Eklenmedi: `STEAM_COMPAT_*` (native'de var, umu kendi yönetir), `lsteamclient=d` (umu steamclient'ını bozabilir → DLL UI'dan eklenir).
+  - Doğrulama: `py_compile` OK + `pytest 101 passed` (3 yeni env testi) ✅
+- 2026-10-12: `esgo help` seçenek rehberi (LEVEL 3)
+  - `core/help_topics.py`: 20 konu (tr/en, takma ad toleranslı); mevcut `help` komutuyla birleşti (`esgo help run` komut yardımı, `esgo help gamemode` seçenek rehberi).
+  - Ayar alt menülerinde ilgili 2'şer konuya ipucu satırı.
+  - Doğrulama: `py_compile` OK + `pytest 82 passed` (4 yeni yardım testi) + 3 akış smoke ✅
+- 2026-10-12: Ayar menüsü gruplandı + yol uyarıları (LEVEL 3)
+  - `cli/installed_games.py`: 20 maddelik düz uyumluluk listesi 3 gruba (Görüntü / Wine / Performans) ayrıldı; tüm toggle mantığı aynen taşındı, kayıt akışı korunur.
+  - EXE/prefix/kurulum girişlerinde `_warn_if_missing()` (engellemez, takılı-olmayan diske toleranslı).
+  - `core/translations.py`: 3 grup başlığı anahtarı (tr/en).
+  - Doğrulama: `py_compile` OK + `pytest 78 passed` (6 yeni menü testi) ✅
+- 2026-10-12: Log toparlama paketi (LEVEL 3)
+  - Oturum logu tek konumda (`~/.config/esgo/logs`, kaynak/binary farkı kalktı); yeni `esgo logs` komutu + `logs_menu` (listele/kuyruk/30-gün temizliği, eski dist/repo logları da taranır).
+  - Yolda iki gizli bug: `termios.error` 3.14'te `OSError` değilmiş (ham-terminal korumaları ıskalıyormuş) + kalıcılık testinde bellek/disk yarışı.
+  - Doğrulama: `py_compile` OK + `pytest 72 passed` (2 tur stabil) + pipe smoke ✅
+- 2026-10-12: Verify tek seferlik CLI'da ölüyordu + `esgo downloads` (LEVEL 2)
+  - Sebep: `esgo verify` görevi başlatıp anında çıkıyordu; boru kapanınca legendary SIGPIPE ile ölüyor, kayıt "İndiriliyor"da takılıyordu.
+  - Çözüm: `verify_game()` görevi iade eder; `esgo verify` bitene kadar ön planda izler (ilerleme satırı, Ctrl-C durdurur). Yeni `esgo downloads` komutu menüyü açar.
+  - Not: esgo kapanınca takip ölür; menüde canlı akışlar güvenli, süreçler arası devralma gelecek iş.
+  - Doğrulama: `py_compile` OK + `pytest 67 passed` (2 yeni verify testi) + `downloads` smoke ✅
+- 2026-10-11: Kapanışta toplu wine temizliği (LEVEL 3, kullanıcı kararı)
+  - `core/process_tracker.py`: `is_wine_related()` (ad + çalıştırılabilir konumu; argüman eşleşmesi yok) + `find_wine_pids()` + `kill_all_wine_processes()` (TERM→KILL).
+  - `runners/executor.py`: normal kapanış, SIGTERM ve Ctrl+C yollarının hepsinde grup/prefix temizliğine ek olarak toptan temizlik + `[TEMİZLİK]` çıktısı.
+  - `core/game_tracker.py`: `kill_game_by_pid_file` hedefli vuruştan sonra toptan temizlik (Temmuz katı-izolasyon kararı bilinçli olarak esnetildi).
+  - Ödün: eşzamanlı başka wine oyunu/uygulaması da sonlanır.
+  - Doğrulama: `py_compile` OK + `pytest 59 passed` (4 yeni süpürme testi) ✅
+- 2026-10-10: İçe aktarma menüsü birleşti (LEVEL 2)
+  - `cli/installed_games.py`: `3` (Epic) + `4` (GOG) → tek `3) Kurulu Oyunları İçe Aktar (Epic + GOG)`; yeni `import_all_games()` iki taramayı sırayla koşar. Hardcoded "GOG oyunlarını içe aktar" satırı kalktı.
+  - `core/translations.py`: yeni `btn_import_all` anahtarı (tr/en).
+  - Kapsam dışı: Platform Yönetimi altındaki ayrı içe aktarmalar korundu.
+  - Doğrulama: `py_compile` OK + `pytest 51 passed` (2 yeni test) ✅
+- 2026-10-10: Butler (itch.io) denetimi (LEVEL 1)
+  - Yöntem: butler v15.32.0 ikiliği `/tmp/opencode/butler-audit` altında incelendi (`fetch --help` + strings).
+  - Bulgular: kilit dosyası yok; resume destekli (`HTTP 206 Partial Content`, `ResumeFrom/ResumeProgress`); ilerleme `(%.2f%% done @ ...)` mevcut ayrıştırıcıyla uyumlu; sqlite (`database is locked` metni mevcut) eşzamanlı erişimde çakışabilir.
+  - Kod: `_classify_failure_line` "database is locked" satırını "Hata (Butler kilitli)" olarak tanır. Kilit kapısı eklenmedi (kanıt yetersiz; çakışma görülürse eklenecek). Aynı-oyun çift koşu ve yetimler genel `_reap_own_cmd` korumasında.
+  - Doğrulama: `py_compile` OK + `pytest 49 passed` (3 yeni sınıflandırma testi) ✅
+- 2026-10-10: Genel yetim koruması — tüm indirme araçları (LEVEL 3)
+  - Denetim: gogdl'de legendary tarzı kilit yok, resume dosyalarıyla kaldığı yerden sürer; ilerleme satırı (`= Progress: 19.26 ..., ETA: ...`) mevcut ayrıştırıcıyla uyumlu. nile/butler için de aynı tasarım geçerli.
+  - `core/download_manager.py`: komut-eşleşmeli `_reap_own_cmd()` her `start()` öncesi ve tutamaksız `stop()`'ta çalışır (yorumlayıcı öneki toleranslı, grup-lideri güvenli öldürme). `reap_pids`/`pid_alive` epic'ten çekirdeğe taşındı, tekrar silindi.
+  - Doğrulama: `py_compile` OK + `pytest 46 passed` (4 yeni genel test) ✅
+- 2026-10-10: Yarım indirme kalıcılığı (LEVEL 3: download_manager + platforms + downloads UI)
+  - `core/download_manager.py`: `~/.config/esgo/downloads.json` atomik kayıt; açılışta bitmemiş işler "Yarım" yüklenir (otomatik başlatma yok); `restart()` aynı komutu tekrar koşar (araçlar kaldığı yerden devam eder); `remove_task`/`clear_inactive` kayıtlı; RLock ile thread-güvenli.
+  - `platforms/epic|gog|nile|itch.py`: 5 çağrıya `resume_meta` (platform/app_name/title/yol); GOG/Itch auto-import ve Epic doğrulama yeniden açılışta yeniden üretilir.
+  - `cli/downloads.py`: 1 nolu işlem canlıysa duraklat/devam, ölmüşse yeniden başlatır (Tamamlanan hariç); silme/temizleme yönetici metodlarına bağlandı.
+  - Doğrulama: `py_compile` OK + `pytest 29 passed` (5 yeni kalıcılık testi) ✅
+- 2026-10-10: İndirme menüsü v2 — tek tuş + alt ekran (LEVEL 2 düzeltme)
+  - Modül: `esgo/cli/downloads.py` (tek dosya)
+  - Sorun: v1 `readline`+timeout yarım yazıyı siliyor, `2J` clear scrollback'te üst üste birikiyor, tekerlek ESC dizileri girdiyi kirletiyordu.
+  - Çözüm: `get_single_char` düzenine geçiş (Enter yok, 1/2/3/q tek tuş), alternatif ekran (`1049h/l`), ESC yutma, alt istemde geçici cooked restorasyon. Menü yeniden sıralandı (1=Duraklat, 2=İptal, 3=Temizle), auto not satırı silindi. Tty dışı pipe/test için statik fallback.
+  - Doğrulama: `py_compile` OK + `pytest 24 passed` ✅
+- 2026-10-10: İndirme menüsü v3 — alt ekran kaldırma + ID girişi düzeltme
+  - Sorun: v2'de alt istem cooked yerine cbreak'i restore ediyordu (`input` echo'suz, ID yazılamıyordu); alt ekran menüyü ana akıştan koparıyordu.
+  - Çözüm: `_run_sub_prompt_cooked` dışarıdaki cooked ayarı parametreyle alır; `1049h/l` kaldırıldı, aynı ekranda `\033[H\033[J` yerinde yenileme. Sıralama korunur (1=Duraklat, 2=İptal, 3=Temizle).
+  - Doğrulama: `py_compile` OK + `pytest 24 passed` + statik kontrol (`1049` yok, `cooked_settings` var) ✅
+- 2026-10-10: İndirme yöneticisi dinamik otomatik yenileme (LEVEL 2, tek modül)
+  - Modül: `esgo/cli/downloads.py` (tek dosya, `download_manager.py` değişmedi)
+  - Değişiklik: `select.select` ile stdin 1sn timeout; tablo ANSI clear ile otomatik yeniden çizilir. `1` no-op olarak korundu (spam gereksiz). Saf `_format_tasks_table()` eklendi (test edilebilir). Tty dışı çıktıda clear yerine ayraç.
+  - Doğrulama: `py_compile` OK + `pytest 23 passed` (3 yeni format testi) ✅
+- 2026-10-01: Kullanılan Python bağımlılıkları güncellemesi (minör/yama, breaking yok)
+  - Ortam: `Python 3.14.6 → 3.14.7`, `pip 26.1.2 → 26.2.1` (fresh venv)
+  - Paketler: `PyInstaller 6.21.0 → 6.22.3`, `pyinstaller-hooks-contrib 2026.6 → 2026.8`, `setuptools 83.0.0 → 84.0.0`, `packaging 26.2 → 26.3`, `psutil 7.2.2` (zaten güncel, yeniden kuruldu), `altgraph 0.17.5` (zaten güncel), `pytest eksik → 9.1.1` (+ transitive: `iniconfig 2.3.0`, `pluggy 1.6.0`, `pygments 2.21.0`)
+  - Gerekçe (Rule 23): Tüm paketler önceden kullanılanlardır; yeni üçüncü-parti bağımlılık eklenmedi (`mypy` bilinçli olarak eklenmedi). Minör/yama güncellemeleri güvenlik ve build stabilitesi için alındı. `build.sh`/`esgo.spec` değişikliği gerekmedi (`hiddenimports=['psutil']` geçerli).
+  - Doğrulama: `pytest 20 passed`, `py_compile OK`.
 - 2026-08-31: Proton kaynağı GE-Proton + akıllı güncelleme
   - Modül: `esgo/core/tool_downloader.py:30,188`
   - Değişiklik: `proton` reposu `CachyOS/proton-cachyos` → `GloriousEggroll/proton-ge-custom` (GE-Proton11-6 tar.gz, aarch64/x86_64); indirme artık `tag_name` ile `.version` dosyasında sürüm takibi yapıp zaten güncelse atlar, `force=True` ile zorla yeniler.
