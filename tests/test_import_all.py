@@ -8,12 +8,17 @@ from esgo.cli.installed_games import import_all_games
 
 
 def test_import_all_runs_epic_then_gog(monkeypatch) -> None:
-    """Tek seçenek iki taramayı sırayla çalıştırmalıdır."""
+    """Tek seçenek üç taramayı sırayla çalıştırmalıdır.
+
+    Üçü de mock'lanır: mock'lanmayan steam içe aktarma gerçek vapor'u
+    çağırıp gerçek kütüphane dosyasını tek oyunla ezeiyordu.
+    """
     calls: list[str] = []
     monkeypatch.setattr(ig_mod, "import_epic_games", lambda games: calls.append("epic"))
     monkeypatch.setattr(ig_mod, "import_gog_games", lambda games: calls.append("gog"))
+    monkeypatch.setattr(ig_mod, "import_steam_games", lambda games: calls.append("steam"))
     import_all_games([])
-    assert calls == ["epic", "gog"]
+    assert calls == ["epic", "gog", "steam"]
 
 
 def test_import_all_key_translated() -> None:
