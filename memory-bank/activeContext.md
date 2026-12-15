@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-15 — Prefix temizleme/zorla kapatma düzeltmeleri (LEVEL 3):** Sinyal işleyicileri artık `launch_game` dönüşünde geri yükleniyor (önceden oturum boyu takılı kalıyordu); `--prefixclear` silme işlemi Proton doğrulamasından sonraya alındı (geçersiz yapılandırmada prefix silinmiyor); `_cleanup_orphans` doğrudan SIGKILL yerine `reap_pids` TERM zarfı kullanıyor. 8 yeni test eklendi; `pytest 122 passed`, mypy toplamı 102→93 (`executor.py` temiz). Bkz. `knowledge/history/bug_fixes.md`.
+
 * **2026-12-15 — Madde 9E: Menü fonksiyonları bölündü — Madde 9 tamamlandı (LEVEL 4 planı):** `menu_settings` 119→41, `_manage_platform` 148→37, `_game_actions_menu` 115→~35 satır. Doğrulama: `pytest 114 passed`, `py_compile` OK. Yol haritasındaki tüm maddeler (1–9) tamamlandı; kalan işler gelecek adaylar: mypy tabanı (102), geniş `except` daraltma batch'leri, `_cleanup_orphans`/itch `get_games` bölme, zengin `ManagedProcess` değerlendirmesi.
 
 * **2026-12-15 — Madde 9D: `launch_game`/`_run_process` bölündü (LEVEL 4 planı):** 233→102 ve 222→128 satır; 11 yardımcı çıkarıldı (runner komutu, steam başlatma, spawn, bekleme döngüsü, finalize yolları). Doğrulama: executor test ailesi + dry-run smoke + `pytest 114 passed` ✅. Sırada: 9E menüler (son paket).

@@ -1,5 +1,12 @@
 # Bug Fixes
 
+- 2026-12-15: Prefix temizleme ve zorla kapatma düzeltmeleri (LEVEL 3)
+  - **Sinyal işleyicisi geri yüklenmiyor (kritik):** `launch_game` SIGINT/SIGTERM işleyicisini kurup hiç geri yüklemiyordu; aynı oturumda sonraki menü Ctrl+C'leri bayrak işleyicisine takılıp etkisiz kalıyordu (prefix koşu döngüsünde Ctrl+C süreci durduramıyordu). Artık `launch_game` sarmalayıcısı öncekileri saklayıp `finally` ile geri yüklüyor (`_install/_restore_signal_handlers`); erken çıkış ve istisna yolları da kapsanıyor.
+  - **Prefixclear sıralaması:** `--prefixclear` silme işlemi Proton doğrulamasından **sonra** yapılıyor; geçersiz yapılandırmada prefix artık silinmiyor (önceden silinip sonra abort ediliyordu).
+  - **`_cleanup_orphans` TERM zarfı:** Doğrudan SIGKILL yerine hedef PID'ler toplanıp `reap_pids`'e veriliyor (SIGTERM → 5 sn zarf → SIGKILL); kayıt/shader flush imkânı korunuyor.
+  - Doğrulama: 8 yeni test (3 sinyal geri yükleme, 3 prefixclear sıralama, 2 orphan hedef seçimi) + `pytest 122 passed` + dry-run smoke ✅; mypy toplamı 102→93 (`executor.py` 0 hata).
+  - Kapsam dışı (bilinen, belgeli): her çıkışta sistem geneli `kill_all_wine_processes` davranışı (2026-10-11 kullanıcı kararı) ve isim-eşleşmesi hedeflemesi değiştirilmedi.
+
 - 2026-12-15: Araç indirmede SHA256 artık zorunlu (LEVEL 1-2)
   - Modül: `esgo/core/tool_downloader.py` (`download_tool`)
   - Sorun: GitHub API asset `digest` alanı yoksa bütünlük doğrulaması sessizce atlanıyordu (yalnızca debug log) — tedarik zinciri bütünlüğü boşluğu.
