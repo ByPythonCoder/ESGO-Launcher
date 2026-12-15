@@ -1,5 +1,7 @@
 # ESGO Launcher
 
+**Dil:** Türkçe | [English](README.en.md)
+
 **Tek terminalden çok platformlu oyun başlatıcı.** Epic, GOG, Amazon
 Games, itch.io ve Steam kütüphanelerinizi ESGO üzerinden yönetin;
 oyunları Wine/Proton ile yapılandırıp başlatın, indirmeleri arka
@@ -124,7 +126,7 @@ esgo/
 └── models/       # GameEntry veri modeli
 ```
 
-- Testler: `./venv/bin/python -m pytest` (95 test)
+- Testler: `./venv/bin/python -m pytest` (122 test)
 - Derleme: `./build.sh` → `dist/esgo` (tek dosya PyInstaller binary)
 - Katkıdan önce `AI_GUIDELINES.md`'deki kuralları okuyun.
 
