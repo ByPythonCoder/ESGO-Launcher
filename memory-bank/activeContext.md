@@ -33,6 +33,9 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-10-01 — Kullanılan yazılımlar güncellendi (kod değişikliği yok):** Bozuk venv (`/home/qwerty` yorumlayıcı yolu) Python 3.14.7 ile yeniden kuruldu; `PyInstaller 6.21.0→6.22.3`, `hooks-contrib 2026.6→2026.8`, `setuptools 83→84`, `packaging 26.2→26.3`, `pip 26.1.2→26.2.1`, `pytest eksik→9.1.1`; `psutil 7.2.2`/`altgraph 0.17.5` zaten güncel. `pytest 20 passed`, `py_compile OK`.
+* **2026-10-01 — Epic import harf duyarlılığı düzeltmesi (LEVEL 1, tek dosya):** `installed_games.py` içine `_resolve_case_insensitive_exe` eklendi; Witcher 3 (`redprelauncher.exe`→`REDprelauncher.exe`) başarıyla içe aktarıldı. Batman atlanması doğru davranış (dizin diskte yok, legendary artığı).
+
 * **2026-08-30 — AI_GUIDELINES Faz 1-5 Uyumlaştırma:** Sessiz except düzeltmesi, Any temizliği, SPDX/docstring tamamlanması, `tests/` altyapısı, SIGINT handler.
 * Native Proton / `umu-run` başlatma yöntemi seçeneği (global + oyun özelinde) eklendi.
 * Python 3.14 uyumsuzlukları ve PyInstaller build bağımlılıkları çözüldü.

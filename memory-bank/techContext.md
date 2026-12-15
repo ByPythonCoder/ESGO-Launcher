@@ -2,9 +2,12 @@
 
 ## Teknolojiler ve Bağımlılıklar
 
-* **Programlama Dili:** Python 3.10+ (Sistem: Python 3.14 — tam uyumlu)
-* **Temel Kütüphaneler:**
-  * `psutil`: Süreç yönetimi, PID/SID kontrolleri ve yetim süreç tespiti.
+* **Programlama Dili:** Python 3.10+ (Sistem: Python 3.14.7 — tam uyumlu; venv 2026-10-01 yeniden kuruldu)
+* **Temel Kütüphaneler (venv, 2026-10-01 güncel):**
+  * `psutil==7.2.2`: Süreç yönetimi, PID/SID kontrolleri ve yetim süreç tespiti (güncel, değişiklik yok).
+  * `PyInstaller==6.22.3` + `pyinstaller-hooks-contrib==2026.8` + `altgraph==0.17.5` + `packaging==26.3` + `setuptools==84.0.0` + `pip==26.2.1`: build zinciri.
+  * `pytest==9.1.1` (+ `pluggy==1.6.0`, `iniconfig==2.3.0`, `pygments==2.21.0`): Birim ve entegrasyon testleri (önceden venv içinde eksikti, eklendi).
+  * `mypy`: kurulu değil — yeni bağımlılık eklenmedi (Rule 23 minimalizm).
   * `pathlib`: Standart ve tip güvenli dosya yolu manipülasyonu (mevcut kodda `os.path` yaygın; modernizasyon planlanmış).
   * `dataclasses`, `json`, `subprocess`, `shlex`, `threading`, `signal`: Standart kütüphane araçları.
   * `pytest`: Birim ve entegrasyon testleri (tests/ dizini Aşama 5 ile eklendi).

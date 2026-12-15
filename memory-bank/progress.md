@@ -18,6 +18,8 @@
 * [x] **Aşama 4 (Level 0-2):** 8-10/10 fonksiyon ve sınıf docstringleri. ✅ (2026-08-30: 4 modül + downloads/main_menu)
 * [x] **Aşama 5 (Level 2):** `tests/` dizini, pytest izolasyonu, 0 hata doğrulaması. ✅ (2026-08-30: 11 test passed)
 * [x] **Aşama 5b (Level 1-2):** SIGINT/SIGTERM graceful shutdown ✅
+* [x] **Bakım (2026-10-01):** Kullanılan Python yazılımları güncellendi — venv Python 3.14.7 ile onarıldı, `PyInstaller→6.22.3`, `hooks-contrib→2026.8`, `setuptools→84.0.0`, `packaging→26.3`, `pip→26.2.1`, `pytest→9.1.1` (kod değişikliği yok).
+* [x] **Epic import (2026-10-01, LEVEL 1):** Harf duyarsız exe eşleşmesi (`installed_games.py`); Witcher 3 içe aktarıldı, `pytest 20 passed`.
 * [ ] **Aşama 6 (Level 3):** 100+ satırlık monolitik fonksiyonların güvenle modülerleştirilmesi (ayrı onay gerekli).
 
 ## Bilinen Sorunlar / Teknik Borç
@@ -33,13 +35,14 @@
 | Tüm esgo/ | `os.path.join` → `pathlib.Path` (60 kalan) | Düşük | 🔄 Faz 1 tamam (7 dosya), Faz 2 bekliyor |
 | Tüm esgo/ | `mypy` CI ve `pathlib` tam geçişi | Düşük | ⏳ Planlandı |
 
-## Doğrulama Durumu (2026-08-30)
+## Doğrulama Durumu (2026-10-01)
 
 ```
-pytest tests/ -v       → 11 passed (0 error) ✅
-grep -rn "Any" esgo/   → 0 eşleşme (esgo/ içinde Any kalmadı) ✅
-grep -L SPDX esgo/cli/ → 0 eksik (tüm esgo/ headerlı) ✅
-python -m py_compile   → esgo/ tamamı syntax OK ✅
+venv/bin/python -m pytest tests/ -v → 20 passed (0 error) ✅
+venv/bin/python -m py_compile      → esgo/ tamamı syntax OK ✅
+venv/bin/python -c "import psutil" → 7.2.2 ✅
+venv/bin/pyinstaller --version     → 6.22.3 ✅
+mypy                               → kurulu değil, atlandı (yeni bağımlılık eklenmedi) ⚠️
 ```
 
 ## Sonraki Onay Gerektiren Adımlar
