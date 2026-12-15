@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-15: Testin gerçek kullanıcı kütüphanesini ezmesi (LEVEL 2, veri kaybı düzeltmesi)
+  - Olay: `tests/test_import_all.py` yalnızca epic/gog aktarıcılarını mock'luyordu; gerçek `import_steam_games` vapor kurulu makinede boş listeye Bannerlord ekleyip gerçek `installed_games.json`'ı tek oyunla **üzerine yazıyordu**. Her tam test koşusu kullanıcının 5 oyunluk kütüphanesini 1 Steam oyununa indirgiyordu (yedek dosyalarındaki zaman deseninden doğrulandı).
+  - Onarım: Kütüphane 20:54 öncesi yedekten geri yüklendi (5 oyun: 4 Epic + Bannerlord); ezme öncesi tek oyunluk durum `installed_games_manual_prerestore_20261215.json` olarak saklandı.
+  - Kalıcı düzeltme: Test üç aktarıcıyı da mock'luyor; yeni `tests/conftest.py` otomatik fixture'ı tüm kullanıcı dosyası yollarını (`GAMES_FILE`, `CONFIG_FILE`, `DOWNLOADS_FILE`, stats/presets, active) test başına tmp_path'e yönlendiriyor ve önbellekleri sıfırlıyor. Doğrulama: tam koşu öncesi/sonrası gerçek dosya sağ özetleri değişmedi; `pytest 122 passed`.
+
 - 2026-12-15: İlk CI koşusu düzeltmeleri — ortam bağımlı test ve gizli NameError (LEVEL 1-2)
   - **3.14 ayağı:** `test_verify_game_returns_task` gerçek `legendary` ikilisinin varlığına güveniyordu (geliştirici makinesinde geçip temiz ortamda/CI'da düşüyordu). Test artık `bin_path` ve `DownloadManager.add_download` sahteleyerek ortama bağımsız çalışıyor (Rule 24).
   - **3.10 ayağı (exit 2):** `esgo/cli/installed_games.py` `Optional` import etmeden anotasyonda kullanıyordu; Python 3.14'ün tembel anotasyon değerlendirmesi gizliyordu, ≤3.13'te import anında `NameError` → koleksiyon hatası. Eksik import tamamlandı; tüm kod tabanı benzer gizli eksikler için tarandı (başka bulgu yok).

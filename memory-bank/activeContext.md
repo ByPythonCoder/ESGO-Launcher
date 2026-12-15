@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-15 — Test izolasyonu düzeltmesi (LEVEL 2):** `test_import_all`'un mock'lanmamış steam içe aktarması, her tam koşuda gerçek `installed_games.json`'ı tek oyunla eziyordu (kullanıcı kütüphanesi 5→1 oldu). Kütüphane yedekten geri yüklendi; test üç aktarıcıyı da mock'luyor ve yeni `tests/conftest.py` tüm kullanıcı dosyalarını test başına izole ediyor. Doğrulama: tam koşu öncesi/sonrası gerçek dosya sağ özetleri aynı, `pytest 122 passed` ✅.
+
 * **2026-12-15 — İlk CI koşusu düzeltmeleri (LEVEL 1-2):** Push sonrası CI'da iki hata bulundu ve düzeltildi: `test_verify_flow` gerçek legendary varlığına bağımlıydı (sahte bin + `add_download` ile izole edildi); `installed_games.py`'deki eksik `Optional` importu Python ≤3.13'te koleksiyonu düşürüyordu (3.14 tembel anotasyonu gizliyordu). Doğrulama: 3.10.22 taze venv + taze HOME ve 3.14 koşularının tamamında `pytest 122 passed` ✅. CI'ın bu düzeltmelerle tekrar koşması bekleniyor.
 
 * **2026-12-15 — Prefix temizleme/zorla kapatma düzeltmeleri (LEVEL 3):** Sinyal işleyicileri artık `launch_game` dönüşünde geri yükleniyor (önceden oturum boyu takılı kalıyordu); `--prefixclear` silme işlemi Proton doğrulamasından sonraya alındı (geçersiz yapılandırmada prefix silinmiyor); `_cleanup_orphans` doğrudan SIGKILL yerine `reap_pids` TERM zarfı kullanıyor. 8 yeni test eklendi; `pytest 122 passed`, mypy toplamı 102→93 (`executor.py` temiz). Bkz. `knowledge/history/bug_fixes.md`.
