@@ -18,7 +18,7 @@ esgo başlat
     │
     ├── Argüman yok → İnteraktif Ana Menü
     │       1) Yüklü Oyunlar
-    │       2) Platform Yönetimi (Epic/GOG/Amazon/Itch)
+    │       2) Platform Yönetimi (Epic/GOG/Amazon/Itch/Steam)
     │       3) Ayarlar
     │       4) İstatistikler
     │       5) İndirmeler
@@ -39,7 +39,7 @@ Oyun Ekle
   ├── Manuel (.exe yolu + Wine/Proton ayarları)
   ├── Epic Games İçe Aktarma (legendary ile tespit)
   ├── GOG İçe Aktarma (gogdl ile tespit)
-  └── Amazon/Itch (nile/butler)
+  └── Amazon/Itch/Steam (nile/butler/vapor)
 
 Oyun Başlat
   ├── Wine/Proton ortam hazırlığı

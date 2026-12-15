@@ -17,7 +17,8 @@
      │  config, library, game_tracker,          │
      │  process_tracker, file_utils,            │
      │  download_manager, presets_manager,      │
-     │  stats, logger, i18n, tool_manager       │
+     │  stats, logger, i18n, tool_manager,    │
+     │  process_runner                          │
      └──┬───────────────────────────────────────┘
         │ kullanır
    ┌────▼──────────────────────────────────────┐
@@ -29,7 +30,8 @@
         │ kullanır
    ┌────▼──────────────────────────────────────┐
    │   Platforms (esgo/platforms/)             │
-   │   BasePlatform → Epic, GOG, Nile, Itch    │
+   │   BasePlatform → Epic, GOG, Nile, Itch, Steam │
+
    │   Harici CLI araçlarıyla subprocess       │
    └───────────────────────────────────────────┘
         │ hepsi

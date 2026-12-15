@@ -1,7 +1,7 @@
 # Project Brief: ESGO Launcher
 
 ## Genel Bakış
-**ESGO Launcher**, Linux ortamında Epic Games, GOG, Amazon Games ve Itch.io platformlarındaki oyunların yanı sıra manuel eklenen yerel veya Windows (Wine/Proton/umu-run) oyunlarını terminal üzerinden hızlı, güvenli, modüler ve izole bir şekilde yönetmek, indirmek, yapılandırmak ve çalıştırmak için geliştirilmiş Python tabanlı bir CLI oyun başlatıcısıdır.
+**ESGO Launcher**, Linux ortamında Epic Games, GOG, Amazon Games, Itch.io ve Steam platformlarındaki oyunların yanı sıra manuel eklenen yerel veya Windows (Wine/Proton/umu-run) oyunlarını terminal üzerinden hızlı, güvenli, modüler ve izole bir şekilde yönetmek, indirmek, yapılandırmak ve çalıştırmak için geliştirilmiş Python tabanlı bir CLI oyun başlatıcısıdır.
 
 ## Temel Amaç ve Değer Önerisi
 * **Hafif ve Hızlı:** Ağır grafiksel arayüzlere ihtiyaç duymadan minimal bellek ve işlemci tüketimiyle oyun kütüphanesine tam erişim.
@@ -11,6 +11,7 @@
   * GOG (`gogdl`)
   * Amazon Games (`nile`)
   * Itch.io (`butler` / API)
+  * Steam (`vapor` + `steamhost` helper)
 * **Gelişmiş Oyun Optimizasyonları:** MangoHud, GameMode, Gamescope, DXVK/VKD3D ayarları, FSR/DLSS, Wine DLL override'ları, CPU çekirdek sabitleme (taskset), Firejail/Bwrap korumalı alan (sandbox) ve Winetricks entegrasyonu.
 * **Katı Güvenlik ve Kararlılık:** AI_GUIDELINES.md ile belirlenmiş %100 tip güvenliği, sıfır sessiz hata yutma, XDG dosya sistemi standartları, izole süreç yaşam döngüsü takibi ve yetki ayrımı.
 
@@ -56,6 +57,9 @@
 | `platforms/gog.py` | esgo/platforms/ | GOG / gogdl entegrasyonu |
 | `platforms/nile.py` | esgo/platforms/ | Amazon Games / nile entegrasyonu |
 | `platforms/itch.py` | esgo/platforms/ | Itch.io / butler entegrasyonu |
+| `platforms/steam.py` | esgo/platforms/ | Steam / Vapor entegrasyonu (başarımlar, bulut, arkadaşlar) |
+| `cli/logs_menu.py` | esgo/cli/ | Oyun/indirme log görüntüleme menüsü |
+| `core/help_topics.py` | esgo/core/ | `esgo help <konu>` seçenek rehberi konuları |
 | `runners/executor.py` | esgo/runners/ | Oyun başlatma motoru (Wine/Proton/umu-run) |
 | `runners/proton_finder.py` | esgo/runners/ | Sistemdeki Proton/Wine sürümlerini tespit |
 | `runners/winetricks_mgr.py` | esgo/runners/ | Prefix'e Winetricks kurma ve yönetme |

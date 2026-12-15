@@ -2,13 +2,14 @@
 
 ## Teknolojiler ve Bağımlılıklar
 
-* **Programlama Dili:** Python 3.10+ (Sistem: Python 3.14.7 — tam uyumlu; venv 2026-10-01 yeniden kuruldu)
+* **Programlama Dili:** Python 3.10+ (Sistem ve venv: Python 3.14.10 — 2026-12-15 itibarıyla doğrulandı)
 * **Temel Kütüphaneler (venv, 2026-10-01 güncel):**
   * `psutil==7.2.2`: Süreç yönetimi, PID/SID kontrolleri ve yetim süreç tespiti (güncel, değişiklik yok).
   * `PyInstaller==6.22.3` + `pyinstaller-hooks-contrib==2026.8` + `altgraph==0.17.5` + `packaging==26.3` + `setuptools==84.0.0` + `pip==26.2.1`: build zinciri.
   * `pytest==9.1.1` (+ `pluggy==1.6.0`, `iniconfig==2.3.0`, `pygments==2.21.0`): Birim ve entegrasyon testleri (önceden venv içinde eksikti, eklendi).
-  * `mypy`: kurulu değil — yeni bağımlılık eklenmedi (Rule 23 minimalizm).
-  * `pathlib`: Standart ve tip güvenli dosya yolu manipülasyonu (mevcut kodda `os.path` yaygın; modernizasyon planlanmış).
+  * `mypy==2.4.1`: yalnızca geliştirme aracı (2026-12-15'te Rule 1/5 ile eklendi); kod tabanı tabanı ~102 hata, CI'da bilgilendirme amaçlı raporlanır.
+  * Bağımlılık bildirimleri pinli dosyalarda: `requirements.txt` (runtime), `requirements-build.txt` (PyInstaller), `requirements-dev.txt` (pytest+mypy); `pyproject.toml` yalnızca mypy yapılandırmasını içerir.
+  * `pathlib`: Standart ve tip güvenli dosya yolu manipülasyonu (`os.path.join` yalnızca 2 noktada kaldı: `cli/installed_games.py:80`, `core/tool_downloader.py:381` — 2026-12-15 denetimi).
   * `dataclasses`, `json`, `subprocess`, `shlex`, `threading`, `signal`: Standart kütüphane araçları.
   * `pytest`: Birim ve entegrasyon testleri (tests/ dizini Aşama 5 ile eklendi).
   * `PyInstaller`: Tekil çalıştırılabilir Linux binary paketi üretimi (`dist/esgo`).
@@ -32,6 +33,7 @@
 * `gogdl` (GOG Downloader CLI) — `~/.local/share/esgo/bin/gogdl`
 * `nile` (Amazon Games CLI) — `~/.local/share/esgo/bin/nile`
 * `butler` (Itch.io CLI) — `~/.local/share/esgo/bin/butler`
+* `vapor` (Steam CLI) + `steamhost` (DRM helper) — `~/.local/share/esgo/bin/`
 
 ### Performans & İzolasyon Araçları
 * `mangohud`, `gamemoderun`, `gamescope` — wrapper komutları
@@ -47,6 +49,8 @@
 | Araçlar & Binary'ler | `~/.local/share/esgo/bin/` |
 | Loglar | `<download_path>/.logs/` veya `~/.config/esgo/logs/` |
 | Yedekler | Kaynak dosyanın yanındaki `backups/` alt klasörü |
+
+Yollar `esgo/core/xdg.py` üzerinden çözülür; `XDG_CONFIG_HOME` / `XDG_DATA_HOME` mutlak değerleri varsayılanları ezer (boş/göreli değerler yok sayılır).
 
 ## Test & Lint Araçları
 

@@ -99,7 +99,7 @@ resmi Steam istemcisini açarak başlar.
 | `esgo kill` | Çalışan oyunları listele/sonlandır |
 | `esgo doctor` | Kurulum, araçlar ve yollar için sağlık kontrolü |
 | `esgo update-tools [araç]` | Araçları indir/güncelle (argümansız: hepsi) |
-| `esgo epic \| gog \| amazon \| itch` | Platform kısayolları (`--login`, `--logout`, `--list`, `--import`) |
+| `esgo epic \| gog \| amazon \| itch \| steam` | Platform kısayolları (`--login`, `--logout`, `--list`, `--import`) |
 | `esgo help [konu]` | Komut/konu yardımı |
 | `esgo dead` | (geliştirme aşamasında) |
 

@@ -1,4 +1,55 @@
 # Engine Features
+- 2026-12-15: Madde 9E — Menü fonksiyonları bölündü; Madde 9 tamamlandı (LEVEL 4 planı)
+  - `menu_settings` 119→41: `_print_settings_menu`, `_change_language`, `_prompt_and_save_path`, `_change_proton_path`, `_update_all_tools`, `_toggle_verbose`, `_change_launch_method`.
+  - `_manage_platform` 148→37: `_print_platform_header`, `_handle_platform_list`, `_handle_platform_import`, `_handle_itch_api_key` ve 6 ` _handle_steam_*` yardımcısı (steam yardımcıları `SteamPlatform` tipiyle işaretlendi).
+  - `_game_actions_menu` 115→~35: `_print_game_actions_header`, `_run_game_winetricks_menu`, `_run_external_exe_in_installation`, `_run_external_exe_in_game_prefix`.
+  - Madde 9 (9A–9E) tamamlandı. Kalan büyük fonksiyonlar gelecek aday olarak not edildi: `_cleanup_orphans` (137), `_run_process` (128), `_build_parser` (121, bildirimsel), `launch_game` (102), itch `get_games` (102); zengin `ManagedProcess` sarmalayıcı kararı bu tabloyla yeniden değerlendirilebilir.
+  - Doğrulama: her dosya geçişinde ilgili testler + final `pytest 114 passed` ✅
+- 2026-12-15: Madde 9D — `launch_game`/`_run_process` bölündü (LEVEL 4 planı)
+  - `launch_game` 233→102 satır: `_epic_legendary_path`, `_build_steam_launch`, `_append_exe_and_args`, `_apply_prelaunch_winetricks`, `_print_verbose_launch`, `_resolve_runner_command` (umu/native/wine dalları, 91 satır) yardımcıları çıkarıldı.
+  - `_run_process` 222→128 satır: `_drain_crash_output`, `_spawn_game_process`, `_wait_for_game_exit`, `_cleanup_sigterm_exit`, `_finalize_normal_exit` yardımcıları çıkarıldı. Tek bilinçli fark: finalize yollarında `process is None` koruması eklendi (ulaşılamaz dalda çökme yerine güvenli çıkış); normal akışlar birebir korundu.
+  - Doğrulama: executor/sid/wine-sweep/epic-wrapper testleri + dry-run smoke + `pytest 114 passed` ✅ (`test_download_persistence` bilinen flaky davranışı tekrarında yeşil — bkz. 2026-12-10 kayıtları). Zengin `ManagedProcess` sarmalayıcısı kararı bu bölünme sonrasında yeniden değerlendirilecek.
+- 2026-12-15: Madde 9C — `esgo_cli.main` bölündü (LEVEL 4 planı)
+  - `main` 365→99 satır: ayrıştırıcı kurulumu `_build_parser()`'a (121 satır — bildirimsel argüman tanımları), komut gövdeleri `_cmd_run`/`_cmd_setting`/`_cmd_uninstall`/`_cmd_verify`/`_cmd_list`/`_cmd_add`/`_cmd_kill`/`_cmd_menu`/`_cmd_update_tools`/`_cmd_help` handler'larına taşındı (aynı dosya; gecikmeli import deseni ve çıkış kodları korundu). Trivial dallar (doctor/downloads/logs/platformlar/settings/dead) dispatch'te kaldı.
+  - Doğrulama: 19 alt komutta `--help` smoke matrisi + ana yardım + `help run` + `list`/`kill --list` davranış smoke'ları + `pytest 114 passed` ✅
+- 2026-12-15: Madde 9B — Executor prefix ikizleri birleştirildi (LEVEL 4 planı)
+  - `run_in_installation_prefix` ve `run_in_game_prefix` ortak kuyruğu `_run_and_log_prefix_process` yardımcısında toplandı (log başlığı, spawn, satır aktarımı, wait, Ctrl+C grup sonlandırma); çağıranlara özgü farklar parametrelerle verildi (log öneki, başlık değerleri, log bağlam adları). Wine çözümleme/prefix hazırlığı/dry-run dalları çağıranlarda kaldı.
+  - İkizlere ait daha önce hiç test yoktu; sahte süreçle 3 birim testi eklendi (çıktı aktarımı+başlık, Ctrl+C grup öldürme, başlatma hatası bildirimi).
+  - Doğrulama: `pytest 114 passed` + `py_compile` OK + dry-run smoke ✅
+- 2026-12-15: Madde 9A — `download_tool` bölündü (LEVEL 4 planı, 9. paket)
+  - `download_tool` 262→82 satıra indi; yardımcılar: `_is_up_to_date` (sürüm kontrolü), `_select_asset` (asset seçimi; dış-koşul/son-aday davranışı birebir korundu), `_download_and_verify` (SHA256 fail-closed akışı), `_install_zip_archive`, `_install_tar_archive`, `_finalize_tool_install`. Davranış ve mesajlar aynı; modül sınırları korundu.
+  - Doğrulama: mevcut mock testler dokunulmadan yeşil + 2 yeni `_select_asset` birim testi; `pytest 111 passed` ✅
+- 2026-12-15: Merkezî process katmanı — Faz D: ince spawn (LEVEL 4 onayı ile)
+  - `process_runner.py`'ye `spawn_bytes` (executor'ın 4 noktası: `_run_process` ×2, `run_in_installation_prefix`, `run_in_game_prefix`) ve `spawn_text_stream` (download_manager ×1) eklendi; ortak desen sabitlendi: `stderr=STDOUT`, yeni oturum, string komut reddi, env kopyalama. Yaşam döngüsü (bekleme/drain/izleme/kill) çağıranlarda kaldı — davranış değişikliği yok.
+  - Repoda doğrudan `subprocess` çağrısı artık yalnızca `process_runner.py` içinde (run ×2, Popen ×2); tip başvuruları (`Popen[bytes]`/`Popen[str]` anotasyonları, `TimeoutExpired`/`SubprocessError` yakalamaları) çağıran modüllerde kaldı.
+  - Zengin `ManagedProcess` sarmalayıcısı bilinçli olarak ertelendi: yaşam döngüsü semantiği ESGO'ya özgü olduğundan, ancak executor monolith bölünmesinden (Madde 9) sonra anlamlı olur. `run_in_installation_prefix`/`run_in_game_prefix` ikizlerinin birleştirilmesi de Madde 9 adayıdır.
+  - Doğrulama: `pytest 109 passed` (3 yeni spawn testi; executor/sid/indirme mock yamaları uyumlu) + `py_compile` OK + mypy `process_runner` temiz ✅
+- 2026-12-15: Level 1-2 paketi — spec takibi, XDG, steam CLI, küçük düzeltmeler (LEVEL 1-2)
+  - Build: `esgo.spec` artık repoda izleniyor (`.gitignore` `*.spec` kuralı kaldırıldı); `./build.sh` ile spec üzerinden derleme doğrulandı (11 MB, smoke OK).
+  - XDG: Yeni yaprak modül `esgo/core/xdg.py` (`config_home`/`data_home`/`esgo_config_dir`/`esgo_bin_dir`/`esgo_log_dir`/`applications_dir`); `XDG_CONFIG_HOME`/`XDG_DATA_HOME` mutlak değerleri esas alınır, boş/göreli değerler belirtime uygun yok sayılır. Tüm ESGO dizin sabitleri (`CONFIG_DIR`, `USER_BIN_DIR`, `ACTIVE_DIR`, log dizinleri, applications) buradan çözülür; kopya tanımlar kaldırıldı. Steam/Legendary gibi harici araç dizinleri kapsam dışı.
+  - CLI: `esgo steam [--login|--logout|--list|--import]` kısayolu eklendi (diğer platformlarla aynı desen; `--import` mevcut `import_steam_games`'e bağlı); README komut tablosu güncellendi.
+  - Tipler: `BasePlatform.verify_game` dönüşü `Optional[DownloadTask]` olarak düzeltildi (Epic/Steam implementasyonlarıyla uyumlu); `GameEntry.source` dokümanı `steam` içerir; platform listesi dokümanları senkronlandı.
+  - Temizlik: `os.path.join` son 2 nokta da `pathlib`'e taşındı — kodda `os.path.join` artık 0.
+  - Doğrulama: `pytest 106 passed` (yeni: SHA256 abort + 3 XDG testi) + `py_compile` OK + `steam --help` smoke ✅
+- 2026-12-15: Bağımlılık pinleme + CI + mypy hazırlığı (LEVEL 2-3)
+  - Yeni dosyalar: `requirements.txt` (psutil==7.2.2), `requirements-build.txt` (pyinstaller==6.22.3), `requirements-dev.txt` (pytest==9.1.1, mypy==2.4.1 — yalnızca geliştirme aracı, Rule 1/5 gerekçesiyle), `pyproject.toml` (yalnızca `[tool.mypy]`, python 3.10), `.github/workflows/ci.yml` (test matrisi 3.10/3.14 + bilgilendirme amaçlı mypy işi).
+  - `build.sh` artık sürümsüz `pip install` yerine pinli dosyalardan kuruyor; bayat "CLI + GUI ayrı binary" yorumu düzeltildi.
+  - mypy tabanı ölçüldü: 102 hata (çoğu eski `object` tiplemesinden); yeni `process_runner.py` temiz. Hata azaltma ayrı iş olarak bırakıldı; CI mypy işi `continue-on-error` ile bilgilendirme amaçlı.
+  - Doğrulama: taze venv'de `pip install -r requirements-dev.txt` + `pytest 102 passed`, `bash -n build.sh` OK, ana venv `pytest 102 passed` ✅ (GitHub CI ilk koşusu henüz doğrulanmadı.)
+- 2026-12-15: Merkezî process katmanı — Faz C geçişi tamamlandı (LEVEL 3)
+  - Kalan 26 `subprocess.run` noktası `process_runner`'a taşındı: `platforms/epic.py` 6, `platforms/nile.py` 5, `platforms/itch.py` 3 (`input_text="n\n"` dahil), `platforms/gog.py` 2, `runners/winetricks_mgr.py` 2, `cli/installed_games.py` zenity 5, `runners/executor.py` kısa koşular 3 (wineserver/wineboot).
+  - `epic`/`nile`/`itch`/`steam`'de kullanılmayan `import subprocess` kaldırıldı; `gog`/`winetricks_mgr`'de `TimeoutExpired` yakalaması için korundu, `installed_games`'te `SubprocessError` için korundu.
+  - Repoda doğrudan `subprocess.run` yalnızca `process_runner.py` içinde 2 noktada kaldı; 5 `Popen` yaşam döngüsü noktası (executor oyun başlatma ×4, download_manager ×1) Faz D olarak ayrı onay bekliyor.
+  - Doğrulama: `pytest 102 passed` + `py_compile` OK ✅
+- 2026-12-15: Merkezî process katmanı — Faz A+B (LEVEL 4, mimari onay ile)
+  - Yeni `esgo/core/process_runner.py`: `run_capture` (capture+text) ve `run_inherit` (stdio miras, returncode). String komut `TypeError` ile reddedilir (`shell=True` yok); yalnızca dolu kwarg'lar geçirilir; `FileNotFoundError`/`TimeoutExpired` aynen yayılır — davranış değişikliği yok.
+  - Pilot geçiş: `platforms/steam.py` 15 nokta runner'a taşındı, `import subprocess` kaldırıldı; `tests/test_steam_platform.py` yamaları `esgo.core.process_runner` üzerinden yapılıyor. Kalan doğrudan `subprocess.run` noktası 26 (Faz C) + runner içi 2; 5 `Popen` noktası Faz D'ye bırakıldı.
+  - Doğrulama: `pytest 102 passed` (7 yeni `test_process_runner` testi) + `py_compile` OK ✅
+- 2026-12-15: Sıralı iyileştirme turu — Level 0 temizlik + memory-bank senkronu (LEVEL 0)
+  - Kökteki ilgisiz `index.html` (1fichier indirme sayfası, ilk commit'ten beri repoda, kodda referansı yok) kaldırıldı.
+  - `memory-bank/` güncel duruma senkronlandı: test sayısı 20→95, `os.path.join` kalanı 60→2, Python 3.14.10, Steam/Vapor modülü ve araçları belgelerdeki eksik yerlere eklendi.
+  - Sonraki adımlar (sırayla): sessiz `except`/`pass` denetimi (LEVEL 3, plan+onay) → merkezî process katmanı (LEVEL 4, mimari onay) → bağımlılık pinleme + CI (LEVEL 2-3) → `esgo.spec`/.gitignore çelişkisi (LEVEL 1-2) → SHA256 zorunluluğu (LEVEL 1-2) → XDG env desteği (LEVEL 2) → küçük tutarsızlıklar (LEVEL 1).
+  - Doğrulama: `py_compile` OK + `pytest 95 passed` + `dist/esgo --help` smoke ✅
 - 2026-12-15: GUI tamamen kaldırıldı (LEVEL 1)
   - `esgo/gui/` paketi, `esgo_gui.py`, `esgo-gui.spec`, `esgo gui` komutu ve GUI testleri silindi; `build.sh` artık yalnızca CLI binary'si (`dist/esgo`) derler. ESGO yalnızca CLI'dır. (2026-10-12/14 GUI kayıtları bu yüzden kaldırıldı.)
   - Doğrulama: `py_compile` OK + `pytest 90 passed` + `dist/esgo --help` smoke ✅

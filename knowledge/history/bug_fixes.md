@@ -1,5 +1,19 @@
 # Bug Fixes
 
+- 2026-12-15: Araç indirmede SHA256 artık zorunlu (LEVEL 1-2)
+  - Modül: `esgo/core/tool_downloader.py` (`download_tool`)
+  - Sorun: GitHub API asset `digest` alanı yoksa bütünlük doğrulaması sessizce atlanıyordu (yalnızca debug log) — tedarik zinciri bütünlüğü boşluğu.
+  - Çözüm: Fail-closed — digest yoksa veya eşleşmezse indirme iptal edilir, kullanıcıya `[HATA]` mesajı verilir, geçici dosya silinir. Tek indirme yolu (GitHub API) olduğu için tüm araçlar kapsanır.
+  - Doğrulama: yeni `test_missing_digest_aborts_download` testi + `pytest 106 passed` ✅
+
+- 2026-12-15: Sessiz `except`/`pass` denetimi — 17 nokta (LEVEL 3)
+  - Kapsam: `cli/downloads.py`, `cli/logs_menu.py`, `cli/installed_games.py`, `core/process_tracker.py`, `core/tool_downloader.py`, `platforms/steam.py`, `runners/executor.py`. Önceki denetimde 16 sanılan nokta, bağlam okumada 17 çıktı (executor'da 8).
+  - Grup A (kasıtlı fallback, yorumla belgelendi): Enter beklemede `KeyboardInterrupt`/`EOFError`, seçim parse'ında geçersiz sayı, JSON ayraç çıkarımı, `wait(timeout=1.0)` polling.
+  - Grup B (beklenen yarış/durum): psutil süreç yarışları, eski log/link silme, `commonpath` ve terminal geri yükleme başarısızlıklarına `logger.debug` eklendi; `downloads.py`'ye `logger` importu eklendi.
+  - Grup C (daraltma): executor kapanış `print` korumaları `BaseException` → `Exception` (stdout kapalı olabilir; ikinci Ctrl+C `finally` temizliğine yayılır); PID tarama `except` grubundan `KeyboardInterrupt` çıkarıldı (dış temizlik handler'ı devralır).
+  - Kapsam dışı: geniş `except Exception` blokları (72 nokta) sonraki batch olarak kaldı; `executor.py:948` `elif dry_run: pass` hata değil.
+  - Doğrulama: `py_compile` OK + `pytest 95 passed` ✅
+
 - 2026-10-12: Sanal masaüstü Epic oyunlarında fiilen yoktu (LEVEL 2)
   - Sebep: `_apply_epic_wrapper` komutu sıfırdan kurup `explorer /desktop` parçasını eziyordu; header AKTİF gösteriyordu.
   - Çözüm: `_virtual_desktop_suffix()` ile umu/native wrapper komutlarına explorer parçası eklendi (3 dal).
