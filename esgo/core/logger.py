@@ -26,10 +26,11 @@ _SESSION_STARTED: bool = False
 
 def _get_log_dir() -> str:
     """
-    Log dosyalarının depolanacağı dizin yolunu belirler ve önbellekler.
+    Oturum log dizinini döndürür ve önbellekler.
 
-    Öncelikli olarak projenin `.logs` dizinini dener; yazma yetkisi yoksa
-    veya PyInstaller dondurulmuş (frozen) modundaysa `~/.config/esgo/logs` dizinini kullanır.
+    Tek konum politikası: her zaman `~/.config/esgo/logs` (XDG). Kaynak
+    veya binary çalıştırma farkı yoktur; eski `repo/.logs` ve `dist/.logs`
+    konumlarındaki dosyalar log görüntüleyicide hâlâ listelenir.
 
     Returns:
         str: Log dizininin mutlak dosya yolu.
@@ -38,12 +39,7 @@ def _get_log_dir() -> str:
     if _LOG_DIR_CACHE:
         return _LOG_DIR_CACHE
 
-    if getattr(sys, "frozen", False):
-        base_dir = str(Path(sys.executable).parent)
-    else:
-        base_dir = str(Path(__file__).resolve().parents[2])
-
-    log_dir = str(Path(base_dir) / ".logs")
+    log_dir = str(Path.home() / ".config" / "esgo" / "logs")
     try:
         os.makedirs(log_dir, exist_ok=True)
         test_file = str(Path(log_dir) / ".write_test")
@@ -53,7 +49,10 @@ def _get_log_dir() -> str:
         _LOG_DIR_CACHE = log_dir
         return log_dir
     except (OSError, IOError):
-        fallback = str(Path.home() / ".config" / "esgo" / "logs")
+        import tempfile
+
+        fallback = str(Path(tempfile.gettempdir()) / "esgo-logs")
+        os.makedirs(fallback, exist_ok=True)
         _LOG_DIR_CACHE = fallback
         return fallback
 
