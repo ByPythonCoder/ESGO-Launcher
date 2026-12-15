@@ -13,12 +13,170 @@ import json
 import os
 import re
 import subprocess
-from typing import List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from esgo.core import logger
 from esgo.core.i18n import _t
 from esgo.core.tool_manager import get_tool_path
 from esgo.platforms.base import BasePlatform
+
+
+def _legendary_lock_path() -> str:
+    """
+    Legendary kurulum kilit dosyasının yolunu döndürür.
+
+    Returns:
+        str: Kilit dosyası mutlak yolu.
+    """
+    return os.path.expanduser("~/.config/legendary/installed.json.lock")
+
+
+def _cmdline_matches_legendary(cmdline: List[str], app_name: str) -> str:
+    """
+    Komut satırının Legendary kurulum/doğrulama işi olup olmadığını sınıflandırır.
+
+    Args:
+        cmdline (List[str]): Süreç komut satırı parçaları.
+        app_name (str): Aranan oyun kimliği.
+
+    Returns:
+        str: "same" (aynı oyun), "other" (başka legendary işi) veya "no".
+    """
+    joined: str = " ".join(cmdline).lower()
+    if "legendary" not in joined:
+        return "no"
+    if "install" not in joined and "verify" not in joined and "download" not in joined:
+        return "no"
+    if app_name.lower() in joined:
+        return "same"
+    return "other"
+
+
+def _find_legendary_holder_pids(app_name: str) -> Tuple[List[int], bool]:
+    """
+    Çalışan Legendary süreçlerini tarar; aynı oyunu kuranları ve başkalarını ayırır.
+
+    Args:
+        app_name (str): Başlatılmak istenen oyun kimliği.
+
+    Returns:
+        Tuple[List[int], bool]: (aynı oyunun PID listesi, başka iş çalışıyor mu).
+            psutil yoksa doğrulanamaz; muhafazakar şekilde (boş, True) döner.
+    """
+    try:
+        import psutil
+    except ImportError:
+        return [], True
+    same: List[int] = []
+    foreign: bool = False
+    try:
+        for proc in psutil.process_iter(["pid", "cmdline"]):
+            try:
+                cmdline = proc.info.get("cmdline") or []
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if not isinstance(cmdline, list):
+                continue
+            match: str = _cmdline_matches_legendary([str(c) for c in cmdline], app_name)
+            if match == "same":
+                same.append(proc.pid)
+            elif match == "other":
+                foreign = True
+    except (OSError, ValueError) as e:
+        logger.debug(f"Legendary surec taramasi yarim kaldi: {e}")
+    return same, foreign
+
+
+def ensure_legendary_free(app_name: str) -> bool:
+    """
+    Legendary kilidinin yeni kurulum için engel olmadığını garantiler.
+
+    Aynı oyunun yetim süreçleri biçilir, sahipsiz kilit silinir. Başka bir
+    oyunun kurulumu çalışıyorsa ele dokunulmaz ve False dönülür.
+
+    Args:
+        app_name (str): Başlatılmak istenen oyun kimliği.
+
+    Returns:
+        bool: Kurulum başlayabilirse True.
+    """
+    same, foreign = _find_legendary_holder_pids(app_name)
+    if same:
+        from esgo.core.download_manager import reap_pids
+
+        logger.info(f"Ayni oyunun yetim Legendary surecleri temizleniyor: {same}")
+        reap_pids(same)
+        same, foreign = _find_legendary_holder_pids(app_name)
+    if same or foreign:
+        return False
+    lock: str = _legendary_lock_path()
+    if os.path.exists(lock):
+        try:
+            os.remove(lock)
+            logger.info(f"Bayat Legendary kilidi temizlendi: {lock}")
+        except OSError as e:
+            logger.warning(f"Bayat kilit silinemedi ({lock}): {e}")
+            return False
+    return True
+
+
+def make_legendary_pre_start(app_name: str) -> Callable[[], None]:
+    """
+    İndirme görevleri için Legendary ön-kontrol kancası üretir.
+
+    Args:
+        app_name (str): Kurulacak oyun kimliği.
+
+    Returns:
+        Callable[[], None]: `start()` öncesi çağrılır; engelde
+            `StartupBlocked` fırlatır.
+    """
+    def _pre_start() -> None:
+        if not ensure_legendary_free(app_name):
+            from esgo.core.download_manager import StartupBlocked
+
+            raise StartupBlocked("Hata (Legendary kilitli)", "Başka işlem çalışıyor")
+
+    return _pre_start
+
+
+def reap_same_app_orphans(app_name: str) -> bool:
+    """
+    Aynı oyunun çalışır durumdaki Legendary süreçlerini biçer.
+
+    Başka oyunların işlerine dokunulmaz.
+
+    Args:
+        app_name (str): Oyunun kimliği.
+
+    Returns:
+        bool: Aynı oyuna ait süreç kalmadıysa True.
+    """
+    same, _foreign = _find_legendary_holder_pids(app_name)
+    if same:
+        from esgo.core.download_manager import reap_pids
+
+        logger.info(f"Ayni oyunun yetim Legendary surecleri biciliyor: {same}")
+        reap_pids(same)
+        same, _foreign = _find_legendary_holder_pids(app_name)
+    return not same
+
+
+def make_legendary_pre_stop(app_name: str) -> Callable[[], bool]:
+    """
+    Tutamaçsız durdurma için Legendary yetim-biçme kancası üretir.
+
+    Args:
+        app_name (str): Oyunun kimliği.
+
+    Returns:
+        Callable[[], bool]: `stop()` öncesi çağrılır; aynı oyuna ait
+            süreç kalmadıysa True döner.
+    """
+    def _pre_stop() -> bool:
+        return reap_same_app_orphans(app_name)
+
+    return _pre_stop
 
 
 class EpicPlatform(BasePlatform):
@@ -174,8 +332,14 @@ class EpicPlatform(BasePlatform):
             print(f"[{_t('error')}] {_t('tool_missing_update')}")
             return
 
-        lock_path = os.path.expanduser("~/.config/legendary/installed.json.lock")
-        if os.path.exists(lock_path):
+        lock_path = _legendary_lock_path()
+        from esgo.core.download_manager import DownloadManager
+
+        existing = DownloadManager().find_task_for_app(app_name)
+        if existing is not None:
+            print(f"[{_t('info')}] {_t('download_already_queued').format(status=existing.status)}")
+            return
+        if os.path.exists(lock_path) and not ensure_legendary_free(app_name):
             print(f"[{_t('error')}] {_t('epic_lock_exists')}")
             print(f"       {_t('epic_lock_file')}: {lock_path}")
             print(f"       {_t('epic_lock_hint')}")
@@ -197,6 +361,9 @@ class EpicPlatform(BasePlatform):
             "Epic Games",
             cmd,
             post_check=verify_install,
+            resume_meta={"platform": "epic", "app_name": app_name, "title": title, "install_path": install_path},
+            pre_start=make_legendary_pre_start(app_name),
+            pre_stop=make_legendary_pre_stop(app_name),
         )
 
     def uninstall_game(self, app_name: str) -> None:
@@ -217,20 +384,31 @@ class EpicPlatform(BasePlatform):
         except Exception as e:
             logger.error(f"Epic kaldirma hatasi ({app_name}): {e}")
 
-    def verify_game(self, app_name: str) -> None:
+    def verify_game(self, app_name: str) -> Optional["DownloadTask"]:
         """
         Oyunun dosya bütünlüğünü Legendary ile doğrular ve onarır.
 
         Args:
             app_name (str): Doğrulanacak oyunun app_name tanımlayıcısı.
+
+        Returns:
+            Optional[DownloadTask]: Kuyruğa eklenen doğrulama görevi;
+                araç yoksa None.
         """
         if not self.bin_path:
             print(f"[{_t('error')}] {_t('tool_missing_update')}")
-            return
+            return None
 
         print("\n" + _t("epic_verifying").format(app_name=app_name))
         cmd = [self.bin_path, "verify", app_name, "-y"]
         from esgo.core.download_manager import DownloadManager
 
-        DownloadManager().add_download(app_name + f" ({_t('verify_suffix')})", "Epic Games", cmd)
+        return DownloadManager().add_download(
+            app_name + f" ({_t('verify_suffix')})",
+            "Epic Games",
+            cmd,
+            resume_meta={"platform": "epic-verify", "app_name": app_name, "title": app_name, "install_path": ""},
+            pre_start=make_legendary_pre_start(app_name),
+            pre_stop=make_legendary_pre_stop(app_name),
+        )
 
