@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-15: İlk CI koşusu düzeltmeleri — ortam bağımlı test ve gizli NameError (LEVEL 1-2)
+  - **3.14 ayağı:** `test_verify_game_returns_task` gerçek `legendary` ikilisinin varlığına güveniyordu (geliştirici makinesinde geçip temiz ortamda/CI'da düşüyordu). Test artık `bin_path` ve `DownloadManager.add_download` sahteleyerek ortama bağımsız çalışıyor (Rule 24).
+  - **3.10 ayağı (exit 2):** `esgo/cli/installed_games.py` `Optional` import etmeden anotasyonda kullanıyordu; Python 3.14'ün tembel anotasyon değerlendirmesi gizliyordu, ≤3.13'te import anında `NameError` → koleksiyon hatası. Eksik import tamamlandı; tüm kod tabanı benzer gizli eksikler için tarandı (başka bulgu yok).
+  - Doğrulama: Python 3.10.22 taze venv + taze HOME ile `pytest 122 passed`; 3.14'te normal ve taze HOME koşularında `122 passed` ✅
+
 - 2026-12-15: Prefix temizleme ve zorla kapatma düzeltmeleri (LEVEL 3)
   - **Sinyal işleyicisi geri yüklenmiyor (kritik):** `launch_game` SIGINT/SIGTERM işleyicisini kurup hiç geri yüklemiyordu; aynı oturumda sonraki menü Ctrl+C'leri bayrak işleyicisine takılıp etkisiz kalıyordu (prefix koşu döngüsünde Ctrl+C süreci durduramıyordu). Artık `launch_game` sarmalayıcısı öncekileri saklayıp `finally` ile geri yüklüyor (`_install/_restore_signal_handlers`); erken çıkış ve istisna yolları da kapsanıyor.
   - **Prefixclear sıralaması:** `--prefixclear` silme işlemi Proton doğrulamasından **sonra** yapılıyor; geçersiz yapılandırmada prefix artık silinmiyor (önceden silinip sonra abort ediliyordu).
