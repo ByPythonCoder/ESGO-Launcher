@@ -16,6 +16,7 @@ import re
 import sys
 import subprocess
 from pathlib import Path
+from typing import Optional
 from copy import copy
 from esgo.core import logger
 from esgo.core.library import load_games, save_games
