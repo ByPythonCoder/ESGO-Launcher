@@ -360,16 +360,6 @@ def _resolve_proton_prefix(
                 proton_path = auto_wine
     if not prefix_path and config.prefix_path:
         prefix_path = str(Path(config.prefix_path) / game.safe_name())
-    if clear_prefix and prefix_path and os.path.exists(prefix_path):
-        if dry_run:
-            if config.verbose_output:
-                print(f"[DRY-RUN] Prefix temizlenecekti: {prefix_path}")
-        else:
-            if config.verbose_output:
-                print(f"[BİLGİ] Prefix temizleniyor: {prefix_path}")
-            if not safe_rmtree(prefix_path):
-                return proton_path, prefix_path, "", False, False
-            os.makedirs(prefix_path, exist_ok=True)
     is_epic_launch = game.source in ("epic", "steam") and bool(game.platform_id) and not is_patch
     if not proton_path or proton_path.lower() == "q":
         if is_epic_launch:
@@ -402,6 +392,17 @@ def _resolve_proton_prefix(
         print(msg)
         logger.error(msg)
         return proton_path, prefix_path, act_proton_path, is_proton, False
+    # Prefix temizleme doğrulamadan sonra: geçersiz yapılandırmada prefix silinmez.
+    if clear_prefix and prefix_path and os.path.exists(prefix_path):
+        if dry_run:
+            if config.verbose_output:
+                print(f"[DRY-RUN] Prefix temizlenecekti: {prefix_path}")
+        else:
+            if config.verbose_output:
+                print(f"[BİLGİ] Prefix temizleniyor: {prefix_path}")
+            if not safe_rmtree(prefix_path):
+                return proton_path, prefix_path, "", False, False
+            os.makedirs(prefix_path, exist_ok=True)
     return proton_path, prefix_path, act_proton_path, is_proton, True
 
 
@@ -1025,7 +1026,69 @@ def _resolve_runner_command(
         return [act_proton_path]
 
 
+def _install_signal_handlers() -> Tuple[object, object]:
+    """
+    SIGTERM/SIGINT için bayrak işleyicisini kurar ve öncekileri döndürür.
+
+    Returns:
+        (Önceki SIGTERM işleyicisi, önceki SIGINT işleyicisi) çifti;
+        geri yükleme `_restore_signal_handlers` ile yapılır.
+    """
+    prev_term = signal.signal(signal.SIGTERM, _sigterm_handler)
+    prev_int = signal.signal(signal.SIGINT, _sigterm_handler)
+    return prev_term, prev_int
+
+
+def _restore_signal_handlers(prev_term: object, prev_int: object) -> None:
+    """
+    `_install_signal_handlers` öncesi işleyicileri geri yükler.
+
+    Args:
+        prev_term: Geri yüklenecek önceki SIGTERM işleyicisi.
+        prev_int: Geri yüklenecek önceki SIGINT işleyicisi.
+    """
+    signal.signal(signal.SIGTERM, prev_term)  # type: ignore[arg-type]
+    signal.signal(signal.SIGINT, prev_int)  # type: ignore[arg-type]
+
+
 def launch_game(
+    game: GameEntry,
+    config: EsgoConfig,
+    use_logging: bool = False,
+    clear_prefix: bool = False,
+    dry_run: bool = False,
+    is_patch: bool = False,
+) -> None:
+    """
+    Oyunu başlatır; başlatmanın etrafındaki sinyal işleyicilerini yönetir.
+
+    `_sigterm_handler` yalnızca oyun çalışırken kurulu kalır; `_launch_game_impl`
+    dönüşünde (erken çıkış dahil) önceki işleyiciler geri yüklenir. Aksi hâlde
+    sonraki menü Ctrl+C'leri bayrak işleyicisine takılıp etkisiz kalırdı.
+
+    Args:
+        game: Başlatılacak oyun kaydı.
+        config: Global ESGO yapılandırması.
+        use_logging: Oyun çıktısının log dosyasına yazılıp yazılmayacağı.
+        clear_prefix: Başlatma öncesi prefix'in sıfırlanıp sıfırlanmayacağı.
+        dry_run: Gerçek çalıştırma yapmadan önizleme yapma bayrağı.
+        is_patch: Harici kurulum/yama EXE'si çalıştırma bayrağı.
+    """
+    prev_term, prev_int = _install_signal_handlers()
+    try:
+        _launch_game_impl(
+            game,
+            config,
+            use_logging=use_logging,
+            clear_prefix=clear_prefix,
+            dry_run=dry_run,
+            is_patch=is_patch,
+        )
+    finally:
+        _restore_signal_handlers(prev_term, prev_int)
+
+
+def _launch_game_impl(
     game: GameEntry,
     config: EsgoConfig,
     use_logging: bool = False,
@@ -1055,8 +1118,6 @@ def launch_game(
     global _SIGTERM_RECEIVED, _STOP_SIGNAL_NAME
     _SIGTERM_RECEIVED = False
     _STOP_SIGNAL_NAME = ""
-    signal.signal(signal.SIGTERM, _sigterm_handler)
-    signal.signal(signal.SIGINT, _sigterm_handler)
     logger.info(f"Oyun calistirma tetiklendi: {game.name}")
 
     exe, is_epic_launch, ok = _validate_exe(game, is_patch)
@@ -1147,6 +1208,7 @@ def _cleanup_orphans(game_exe: str, cwd: str, env: dict[str, str]) -> None:
         target_prefix_clean = target_prefix_abs.lower() if target_prefix_abs else None
 
         killed_count = 0
+        target_pids: List[int] = []
         self_pid = os.getpid()
         self_pgid = os.getpgid(self_pid)
 
@@ -1222,13 +1284,19 @@ def _cleanup_orphans(game_exe: str, cwd: str, env: dict[str, str]) -> None:
                         except Exception as env_err:
                             logger.debug(f"proc environ okunamadi: {env_err}")
 
-                if is_target:
-                    proc.kill()
-                    killed_count += 1
+                if is_target and p_pid is not None:
+                    target_pids.append(p_pid)
             except (psutil.NoSuchProcess, psutil.AccessDenied) as proc_err:
                 logger.debug(f"Surec erisimi atlandi: {proc_err}")
             except Exception as loop_err:
                 logger.debug(f"Yetim surec dongu hatasi: {loop_err}")
+
+        if target_pids:
+            # Doğrudan SIGKILL yerine TERM zarfı: kayıtların diske yazılmasına
+            # süre tanınır, yanıt vermeyenler reap_pids tarafından KILL'lenir.
+            from esgo.core.download_manager import reap_pids
+
+            killed_count = reap_pids(target_pids)
 
         if killed_count > 0:
             if env.get("_ESGO_VERBOSE", "1") == "1":
