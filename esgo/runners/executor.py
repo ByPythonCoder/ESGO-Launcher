@@ -37,6 +37,7 @@ _HAS_GAMESCOPE: bool = shutil.which("gamescope") is not None
 _HAS_GAMEMODERUN: bool = shutil.which("gamemoderun") is not None
 _PE_CACHE: dict[str, bool] = {}
 _SIGTERM_RECEIVED: bool = False
+_STOP_SIGNAL_NAME: str = ""
 
 _DRY_RUN_ENV_KEYS: Tuple[str, ...] = (
     "PROTONPATH",
@@ -64,7 +65,26 @@ _DRY_RUN_ENV_KEYS: Tuple[str, ...] = (
     "DXVK_ENABLE_NVAPI",
     "VKD3D_CONFIG",
     "WINE_FULLSCREEN_FSR",
+    "DXVK_STATE_CACHE_PATH",
+    "__GL_SHADER_DISK_CACHE",
+    "__GL_SHADER_DISK_CACHE_PATH",
+    "VKD3D_SHADER_CACHE_PATH",
 )
+
+
+def _format_env_lines(env: dict[str, str]) -> List[str]:
+    """
+    ESGO yönetimindeki ortam değişkenlerini listeleme satırlarına çevirir.
+
+    Konsol ve log dosyası aynı listeyi kullanır (çift bakım yok).
+
+    Args:
+        env (dict[str, str]): Çalıştırma ortam değişkenleri.
+
+    Returns:
+        List[str]: "  ANAHTAR=DEĞER" biçiminde satırlar.
+    """
+    return [f"  {key}={env[key]}" for key in _DRY_RUN_ENV_KEYS if key in env]
 
 
 def _resolve_launch_method(game: GameEntry, config: EsgoConfig) -> str:
@@ -183,16 +203,20 @@ def _print_dry_run(
     """
     tool_display = proton_path or "Legendary varsayılanı"
     print(f"\n[{game.name}] Önizleme modu")
-    print(f"Araç    : {tool_display}")
-    print(f"Prefix  : {prefix_path}")
+    if game.source == "steam":
+        print("Araç    : vapor (Aurora motoru)")
+        print("Prefix  : Steam compatdata (vapor belirler)")
+    else:
+        print(f"Araç    : {tool_display}")
+        print(f"Prefix  : {prefix_path}")
     print(f"Log     : {'İstendi, fakat dry-run modunda oluşturulmadı' if log_requested else 'Kapalı'}")
     print(f"Komut   : {shlex.join(cmd)}")
 
-    visible_env = [(key, env[key]) for key in _DRY_RUN_ENV_KEYS if key in env]
+    visible_env = _format_env_lines(env)
     if visible_env:
         print("\nOrtam değişkenleri:")
-        for k, v in visible_env:
-            print(f"  {k}={v}")
+        for line in visible_env:
+            print(line)
 
 
 def _sigterm_handler(signum: int, frame: object) -> None:
@@ -207,9 +231,10 @@ def _sigterm_handler(signum: int, frame: object) -> None:
         signum (int): Sinyal numarası (SIGTERM veya SIGINT).
         frame (object): Yığın çerçevesi (kullanılmıyor, uyumluluk için object).
     """
-    global _SIGTERM_RECEIVED
+    global _SIGTERM_RECEIVED, _STOP_SIGNAL_NAME
     _SIGTERM_RECEIVED = True
     sig_name = "SIGINT" if signum == signal.SIGINT else "SIGTERM"
+    _STOP_SIGNAL_NAME = sig_name
     logger.warning(f"{sig_name} alindi, sonlandirma bayragi aktif edildi.")
 
 
@@ -379,14 +404,50 @@ def _resolve_proton_prefix(
     return proton_path, prefix_path, act_proton_path, is_proton, True
 
 
+def _apply_shader_cache_env(env: dict[str, str], prefix_path: str, dry_run: bool = False) -> bool:
+    """
+    Prefix altındaki DXVK/GL/VKD3D shader önbelleklerini hazırlar ve env'e yazar.
+
+    Dizinler yalnızca gerçek başlatmada oluşturulur; dry-run'da sadece env
+    önizlemesi yapılır. Kullanıcı/ortam değerleri `setdefault` ile korunur.
+
+    Args:
+        env (dict[str, str]): Güncellenecek ortam sözlüğü.
+        prefix_path (str): Prefix (veya Steam compat data) dizini.
+        dry_run (bool, optional): True ise diske dizin oluşturulmaz. Varsayılan: False.
+
+    Returns:
+        bool: Env anahtarları yazıldıysa True, prefix yoksa/disk hatasında False.
+    """
+    if not prefix_path:
+        return False
+    caches: tuple[tuple[str, str], ...] = (
+        ("DXVK_STATE_CACHE_PATH", "dxvk_cache"),
+        ("__GL_SHADER_DISK_CACHE_PATH", "nv_cache"),
+        ("VKD3D_SHADER_CACHE_PATH", "vkd3d_cache"),
+    )
+    if not dry_run:
+        try:
+            for _, dir_name in caches:
+                (Path(prefix_path) / dir_name).mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            logger.debug(f"Cache dizinleri hazirlanamadi ({prefix_path}): {e}")
+            return False
+    for key, dir_name in caches:
+        env.setdefault(key, str(Path(prefix_path) / dir_name))
+    env.setdefault("__GL_SHADER_DISK_CACHE", "1")
+    return True
+
+
 def _configure_launch_env(
-    game: GameEntry, config: EsgoConfig, proton_path: str, is_proton: bool, env: dict[str, str]
+    game: GameEntry, config: EsgoConfig, proton_path: str, is_proton: bool, env: dict[str, str],
+    prefix_path: str = "", dry_run: bool = False,
 ) -> None:
     """
     Uyumluluk ve performans ortam değişkenlerini uygular.
 
     MangoHud, GameMode, Wined3D, Esync/Fsync, DLL overrides, X11/Wayland,
-    Windows sürümü ve upscaling bayraklarını env sözlüğüne yazar.
+    Windows sürümü, upscaling ve shader önbellek bayraklarını env sözlüğüne yazar.
 
     Args:
         game (GameEntry): Oyun ayarları.
@@ -394,6 +455,8 @@ def _configure_launch_env(
         proton_path (str): Seçili proton/wine yolu (is_proton kararı için).
         is_proton (bool): Proton mu wine mı?
         env (dict[str, str]): Güncellenecek ortam sözlüğü (yerinde değişir).
+        prefix_path (str, optional): Shader önbelleklerinin tutulacağı prefix.
+        dry_run (bool, optional): True ise önbellek dizinleri oluşturulmaz.
     """
     if game.use_win32_prefix:
         env["WINEARCH"] = "win32"
@@ -458,6 +521,14 @@ def _configure_launch_env(
             env["MANGOHUD_CONFIG"] = f"fps_limit={fps_limit},gl_vsync=0"
         if config.verbose_output:
             print(f"[BİLGİ] Oyunun FPS'i {fps_limit} olarak sınırlandırıldı.")
+    cache_prefix: str = (
+        prefix_path
+        or env.get("WINEPREFIX", "")
+        or env.get("STEAM_COMPAT_DATA_PATH", "")
+    )
+    if _apply_shader_cache_env(env, cache_prefix, dry_run=dry_run):
+        if config.verbose_output:
+            print("[BİLGİ] Shader önbellekleri prefix altında tutuluyor.")
     _apply_user_env(env, game.env_vars)
     if game.dll_overrides:
         game.dll_overrides = game.dll_overrides.strip("; ").replace(";;", ";")
@@ -561,6 +632,10 @@ def _setup_logging_file(game: GameEntry, config: EsgoConfig, env: dict[str, str]
     safe_name = game.safe_name()
     log_file = str(Path(log_dir) / f"{safe_name}_{ts}.log")
     try:
+        # Log başlığındaki env listesi gerçek değerleri göstersin diye
+        # UMU_LOG/WINEDEBUG dosya yazılmadan önce ayarlanır.
+        env["UMU_LOG"] = "1"
+        env["WINEDEBUG"] = "err+seh,err+module,fixme-all"
         existing_logs = glob.glob(str(Path(log_dir) / f"{safe_name}_*.log"))
         existing_logs.sort(key=os.path.getmtime)
         if len(existing_logs) >= 5:
@@ -583,13 +658,30 @@ def _setup_logging_file(game: GameEntry, config: EsgoConfig, env: dict[str, str]
             f.write(f"Mimari      : {'WoW64 (Auto)' if game.use_win32_prefix else '64-bit (Standard)'}\n")
             f.write(f"Windows Modu: {'Windows XP' if game.force_winxp else 'Varsayilan'}\n")
             f.write(f"Overrides   : {env.get('WINEDLLOVERRIDES', 'Yok')}\n")
+            f.write("Ortam değişkenleri (ESGO):\n")
+            for line in _format_env_lines(env):
+                f.write(f"{line}\n")
             f.write("------------------------------------------\n\n")
-        env["UMU_LOG"] = "1"
-        env["WINEDEBUG"] = "err+seh,err+module,fixme-all"
         return log_file
     except Exception as e:
         logger.warning(f"Log dosyasi yazilamadi, loglama devre disi birakiliyor: {e}")
         return None
+
+
+def _virtual_desktop_suffix(game: GameEntry) -> str:
+    """
+    Sanal masaüstü açıksa wrapper komutuna eklenecek explorer parçasını üretir.
+
+    Args:
+        game (GameEntry): Oyun kaydı.
+
+    Returns:
+        str: Açıkken " explorer /desktop=ESGO,<ÇÖZÜNÜRLÜK>", kapalıyken boş string.
+    """
+    if not game.use_virtual_desktop:
+        return ""
+    res: str = game.virtual_desktop_res or "1280x720"
+    return " " + shlex.join(["explorer", f"/desktop=ESGO,{res}"])
 
 
 def _apply_epic_wrapper(
@@ -633,7 +725,7 @@ def _apply_epic_wrapper(
                     env["PROTONPATH"] = os.path.dirname(act_proton_path) if os.path.isfile(act_proton_path) else act_proton_path
                     env["GAMEID"] = game.platform_id
                     env["STORE"] = "egs"
-                    wrapper_cmd = shlex.join([umu_run_path])
+                    wrapper_cmd = shlex.join([umu_run_path]) + _virtual_desktop_suffix(game)
                     cmd.extend(["--no-wine", "--wrapper", wrapper_cmd])
                     if config.verbose_output:
                         print("[BİLGİ] Legendary, umu-run wrapper sistemi ile başlatılıyor.")
@@ -641,7 +733,7 @@ def _apply_epic_wrapper(
                     env["STEAM_COMPAT_DATA_PATH"] = prefix_path if prefix_path else os.path.expanduser("~/.steam/root/steamapps/compatdata/" + game.platform_id)
                     env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = os.path.expanduser("~/.local/share/Steam")
                     env["GAMEID"] = game.platform_id
-                    wrapper_cmd = shlex.join([act_proton_path, "run"])
+                    wrapper_cmd = shlex.join([act_proton_path, "run"]) + _virtual_desktop_suffix(game)
                     cmd.extend(["--no-wine", "--wrapper", wrapper_cmd])
                     if config.verbose_output:
                         print("[BİLGİ] Legendary, Native Proton wrapper sistemi ile başlatılıyor (umu-run bulunamadı).")
@@ -649,7 +741,7 @@ def _apply_epic_wrapper(
                 env["STEAM_COMPAT_DATA_PATH"] = prefix_path if prefix_path else os.path.expanduser("~/.steam/root/steamapps/compatdata/" + game.platform_id)
                 env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = os.path.expanduser("~/.local/share/Steam")
                 env["GAMEID"] = game.platform_id
-                wrapper_cmd = shlex.join([act_proton_path, "run"])
+                wrapper_cmd = shlex.join([act_proton_path, "run"]) + _virtual_desktop_suffix(game)
                 cmd.extend(["--no-wine", "--wrapper", wrapper_cmd])
                 if config.verbose_output:
                     print("[BİLGİ] Legendary, Native Proton wrapper sistemi ile başlatılıyor.")
@@ -690,8 +782,9 @@ def launch_game(
         dry_run (bool, optional): Gerçek çalıştırma yapmadan önizleme yapma bayrağı. Defaults to False.
         is_patch (bool, optional): Harici kurulum/yama EXE'si çalıştırma bayrağı. Defaults to False.
     """
-    global _SIGTERM_RECEIVED
+    global _SIGTERM_RECEIVED, _STOP_SIGNAL_NAME
     _SIGTERM_RECEIVED = False
+    _STOP_SIGNAL_NAME = ""
     signal.signal(signal.SIGTERM, _sigterm_handler)
     signal.signal(signal.SIGINT, _sigterm_handler)
     logger.info(f"Oyun calistirma tetiklendi: {game.name}")
@@ -780,7 +873,7 @@ def launch_game(
                 os.makedirs(prefix_path, exist_ok=True)
             env["WINEPREFIX"] = prefix_path
 
-    _configure_launch_env(game, config, proton_path, is_proton, env)
+    _configure_launch_env(game, config, proton_path, is_proton, env, prefix_path, dry_run=dry_run)
 
     if game.use_virtual_desktop:
         cmd.append("explorer")
@@ -882,9 +975,16 @@ def launch_game(
         return
 
     if config.verbose_output:
-        print(f"Araç    : {proton_path or 'Legendary varsayılanı'}")
-        print(f"Prefix  : {prefix_path}")
-        print(f"Komut   : {shlex.join(cmd)}\n")
+        if game.source == "steam":
+            print("Araç    : vapor (Aurora motoru)")
+            print("Prefix  : Steam compatdata (vapor belirler)")
+        else:
+            print(f"Araç    : {proton_path or 'Legendary varsayılanı'}")
+            print(f"Prefix  : {prefix_path}")
+        print(f"Komut   : {shlex.join(cmd)}")
+        for line in _format_env_lines(env):
+            print(line)
+        print()
         print("Oyundan çıkmak veya zorla kapatmak için Ctrl+C'ye basabilirsiniz.")
 
     _run_process(cmd, env, game_dir, log_file, game.name, exe, game.safe_name(), config)
@@ -1086,7 +1186,13 @@ def _kill_pids(pids: Set[int]) -> None:
             psutil.Process(pid).terminate()
         except Exception as e:
             logger.debug(f"PID {pid} terminate hatasi: {e}")
-    time.sleep(0.5)
+    # Wine/DXVK'nın ayar ve shader önbelleğini diske yazabilmesi için kısa
+    # ama yeterli bir bekleme; hepsi kapanırsa erken çık.
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        if not any(psutil.pid_exists(pid) for pid in pids):
+            return
+        time.sleep(0.2)
     for pid in pids:
         try:
             if psutil.pid_exists(pid):
@@ -1218,7 +1324,7 @@ def _run_process(
     sigterm_self = False
     try:
         from esgo.core.game_tracker import write_pid_file
-        from esgo.core.process_tracker import track_process
+        from esgo.core.process_tracker import kill_all_wine_processes, track_process
         from esgo.core.stats import StatsTracker
 
         crash_buffer: List[str] = []
@@ -1320,17 +1426,26 @@ def _run_process(
                 sigterm_self = True
                 force_cleanup = True
 
+        if not sigterm_self and not force_cleanup:
+            # İstatistik thread'i kaydı tamamlamadan launcher kapanmasın; aksi
+            # halde kısa oturumlar "kaydedildi" mesajına rağmen kaybolabiliyordu.
+            tracker_th.join(timeout=6.0)
+            if tracker_th.is_alive():
+                logger.warning("Istatistik izleyicisi zamaninda kapanmadi; kayit eksik olabilir.")
+
         if sigterm_self:
             try:
                 if env.get("_ESGO_VERBOSE", "1") == "1":
-                    print("\n\n[BİLGİ] SIGTERM alındı! Oyun sonlandırılıyor...")
+                    print(f"\n\n[BİLGİ] {_STOP_SIGNAL_NAME or 'SIGTERM'} alındı! Oyun sonlandırılıyor...")
             except BaseException:
                 pass
-            logger.warning("SIGTERM sinyali alindi. Tum surec grubu sonlandiriliyor.")
+            logger.warning(f"{_STOP_SIGNAL_NAME or 'SIGTERM'} sinyali alindi. Tum surec grubu sonlandiriliyor.")
             _kill_process_group(process)
+            cleaned = kill_all_wine_processes()
+            logger.warning(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
             try:
                 if env.get("_ESGO_VERBOSE", "1") == "1":
-                    print("[KAPATILDI] SIGTERM ile oyun sonlandırıldı.")
+                    print(f"[KAPATILDI] {_STOP_SIGNAL_NAME or 'SIGTERM'} ile oyun sonlandırıldı.")
             except BaseException:
                 pass
         elif not force_cleanup:
@@ -1359,6 +1474,10 @@ def _run_process(
                             logger.error(f"Crash log yazilamadi: {e}")
                 else:
                     print("[KAPANDI] Oyun başarıyla kapandı. İstatistikler kaydedildi.")
+            cleaned = kill_all_wine_processes()
+            if cleaned:
+                logger.info(f"Cikis sonrasi toplu wine temizligi: {cleaned} surec.")
+                print(f"[TEMİZLİK] {cleaned} wine/proton süreci sonlandırıldı.")
 
     except KeyboardInterrupt:
         force_cleanup = True
@@ -1372,6 +1491,8 @@ def _run_process(
             env.get("WINEPREFIX") or env.get("STEAM_COMPAT_DATA_PATH") or env.get("_ESGO_PREFIX_PATH", "")
         )
         _kill_prefix_processes(prefix_to_kill)
+        cleaned = kill_all_wine_processes()
+        logger.warning(f"Zorla kapatma sonrasi toplu wine temizligi: {cleaned} surec.")
         try:
             print("[KAPATILDI] Zorla kapatma işlemi tamamlandı.")
         except BaseException:
