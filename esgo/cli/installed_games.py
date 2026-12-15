@@ -48,13 +48,52 @@ def _is_safe_install_path(install_path: str) -> bool:
     home = os.path.realpath(os.path.expanduser("~"))
     return real.startswith(home) or real.startswith("/mnt") or real.startswith("/media")
 
+
+def _resolve_case_insensitive_exe(candidate: str) -> Optional[str]:
+    """
+    Legendary manifestindeki exe yolunu diskteki gerçek dosyayla eşleştirir.
+
+    Windows kaynaklı manifestler exe adını farklı harf büyüklüğüyle yazabilir
+    (örn. `redprelauncher.exe` / `REDprelauncher.exe`). Linux dosya sistemi
+    harf duyarlı olduğundan doğrudan `os.path.exists` kontrolü başarısız olur.
+    Bu yardımcı önce tam yolu dener, bulamazsa yalnızca aynı dizin içinde
+    dosya adına göre harf duyarsız eşleşme arar.
+
+    Args:
+        candidate (str): `install_path / executable` birleşiminden oluşan aday yol.
+
+    Returns:
+        Optional[str]: Dosya bulunduysa kullanılacak gerçek yol (tam eşleşmede
+            normalize edilmiş aday, harf duyarsız eşleşmede diskteki gerçek ad),
+            bulunamadıysa None.
+    """
+    normalized: str = os.path.normpath(candidate)
+    if os.path.exists(normalized):
+        return normalized
+    parent: str = os.path.dirname(normalized)
+    wanted: str = os.path.basename(normalized)
+    if not parent or not wanted or not os.path.isdir(parent):
+        return None
+    try:
+        for entry in os.listdir(parent):
+            if entry.lower() == wanted.lower():
+                resolved: str = os.path.join(parent, entry)
+                if os.path.isfile(resolved):
+                    logger.info(f"Exe harf duyarsız eşleşti: {normalized} -> {resolved}")
+                    return resolved
+                return None
+    except OSError as e:
+        logger.warning(f"Exe dizini listelenemedi ({parent}): {e}")
+    return None
+
 def menu_installed_games() -> None:
     """
     Yüklü oyunlar ana alt menüsünü başlatır.
 
-    Kullanıcıya oyun listeleme/yönetme, manuel oyun ekleme ve platform içe aktarma
-    (Epic Games, GOG) seçeneklerini sunar. Seçim sonrası ilgili alt fonksiyona yönlendirir.
-    Her ekleme/silme sonrasında oyun listesi diskten yeniden yüklenir.
+    Kullanıcıya oyun listeleme/yönetme, manuel oyun ekleme ve toplu platform
+    içe aktarma (Epic Games + GOG) seçeneklerini sunar. Seçim sonrası ilgili
+    alt fonksiyona yönlendirir. Her ekleme/silme sonrasında oyun listesi
+    diskten yeniden yüklenir.
     """
     # Oyun listesini bir kez yükle; ekle/sil sonrasında tekrar yükle
     games = load_games()
@@ -62,8 +101,7 @@ def menu_installed_games() -> None:
         print(f"\n=== {_t('menu_installed_games')} ===")
         print(f"1) {_t('list_and_manage')}")
         print(f"2) {_t('btn_add_manual')}")
-        print(f"3) {_t('btn_import_epic')}")
-        print("4) GOG oyunlarını içe aktar")
+        print(f"3) {_t('btn_import_all')}")
         print(f"q) {_t('menu_back')}")
         
         choice = get_single_char(f"\n{_t('choice')}: ").strip().lower()
@@ -74,11 +112,8 @@ def menu_installed_games() -> None:
             menu_add_game_manual(games)
             games = load_games()  # Manuel ekleme sonrası yenile
         elif choice == '3':
-            import_epic_games(games)
-            games = load_games()  # Epic import sonrası yenile
-        elif choice == '4':
-            import_gog_games(games)
-            games = load_games()  # GOG import sonrası yenile
+            import_all_games(games)
+            games = load_games()  # İçe aktarma sonrası yenile
         elif choice == 'q':
             break
         else:
@@ -486,12 +521,87 @@ def _edit_dll_overrides(game: GameEntry) -> None:
             print(f"[{target_dll}] kuralı güncellendi.")
 
 
-def _edit_compat_menu(game: GameEntry, config: EsgoConfig) -> None:
+def _normalize_dll_overrides(game: GameEntry) -> None:
     """
-    Uyumluluk ve performans alt menüsünü yönetir.
+    DLL override ayraçlarını Wine standardına (`;`) normalize eder.
 
-    Wine ayarları, DXVK, Gamescope, MangoHud vb. 20 seçeneği sunar ve
-    DLL override alt menüsünü (`_edit_dll_overrides`) devralır.
+    Args:
+        game (GameEntry): Güncellenecek oyun nesnesi.
+
+    Returns:
+        None
+    """
+    if game.dll_overrides:
+        game.dll_overrides = re.sub(r"(?<=[nbd]),(?=[a-zA-Z0-9_]+=)", ";", game.dll_overrides)
+        game.dll_overrides = game.dll_overrides.strip("; ").replace(";;", ";")
+
+
+def _warn_if_missing(path: str, what: str) -> bool:
+    """
+    Yol diskte yoksa uyarır; işlemi engellemez (takılı olmayan disk toleransı).
+
+    Args:
+        path (str): Kontrol edilecek yol.
+        what (str): Uyarıda görünecek alan adı.
+
+    Returns:
+        bool: Yol mevcutsa (veya boşsa) True, eksikse False.
+    """
+    if path and not os.path.exists(path):
+        print(f"[UYARI] {what} bulunamadı: {path}")
+        print("        (Disk takılı değilse görmezden gelin.)")
+        return False
+    return True
+
+
+def _compat_display_menu(game: GameEntry) -> None:
+    """
+    Görüntü grubu ayarlarını yönetir (sanal masaüstü, Gamescope, HUD).
+
+    Args:
+        game (GameEntry): Güncellenecek oyun nesnesi.
+
+    Returns:
+        None: Kullanıcı 'q' ile dönene kadar döngüde kalır.
+    """
+    while True:
+        print(f"\n--- {game.name} Görüntü ---")
+        print(f"1) Sanal Masaüstü: {'[AÇIK]' if game.use_virtual_desktop else '[KAPALI]'}")
+        print(f"2) Masaüstü Çözünürlüğü: {game.virtual_desktop_res}")
+        print(f"3) Gamescope (Gelişmiş Çözünürlük/FSR): {'[AÇIK]' if getattr(game, 'use_gamescope', False) else '[KAPALI]'}")
+        print(f"4) Gamescope Çözünürlüğü: {getattr(game, 'gamescope_res', '1920x1080')}")
+        print(f"5) DXVK Ekran Göstergesi (HUD): {'[AÇIK]' if getattr(game, 'use_dxvk_hud', False) else '[KAPALI]'}")
+        print(f"6) DLSS / FSR / NVAPI Upscaling: {'[AÇIK]' if getattr(game, 'use_upscaling', False) else '[KAPALI]'}")
+        print(f"7) DXVK Kapat (Wined3D): {'[AÇIK]' if game.use_wined3d else '[KAPALI]'}")
+        print(f"8) X11 Zorla (Wayland Kapat): {'[AÇIK]' if game.force_x11 else '[KAPALI]'}")
+        print("q) Geri Dön")
+        print(f"({_t('help_hint')}: esgo help sanal-masaustu, esgo help gamescope)")
+        sub = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
+        if sub == '1':
+            game.use_virtual_desktop = not game.use_virtual_desktop
+        elif sub == '2':
+            game.virtual_desktop_res = input("Masaüstü çözünürlüğü (Örn: 1024x768): ").strip() or "1280x720"
+        elif sub == '3':
+            game.use_gamescope = not getattr(game, "use_gamescope", False)
+        elif sub == '4':
+            game.gamescope_res = input("Gamescope çözünürlüğü (Örn: 1920x1080): ").strip() or "1920x1080"
+        elif sub == '5':
+            game.use_dxvk_hud = not getattr(game, "use_dxvk_hud", False)
+        elif sub == '6':
+            game.use_upscaling = not getattr(game, "use_upscaling", False)
+        elif sub == '7':
+            game.use_wined3d = not game.use_wined3d
+        elif sub == '8':
+            game.force_x11 = not game.force_x11
+        elif sub == 'q':
+            break
+        else:
+            print("Geçersiz seçim.")
+
+
+def _compat_wine_menu(game: GameEntry, config: EsgoConfig) -> None:
+    """
+    Wine uyumluluk grubu ayarlarını yönetir (prefix, DLL, Winetricks).
 
     Args:
         game (GameEntry): Güncellenecek oyun nesnesi.
@@ -501,89 +611,120 @@ def _edit_compat_menu(game: GameEntry, config: EsgoConfig) -> None:
         None: Kullanıcı 'q' ile dönene kadar döngüde kalır.
     """
     while True:
-        print(f"\n--- {game.name} Uyumluluk ve Performans ---")
-        print("[UYARI] Ayarları kaydetmek için 'q' ile geri dönmelisiniz!")
+        print(f"\n--- {game.name} Uyumluluk (Wine) ---")
         print(f"1) 32-bit Prefix Zorla (Sadece Çok Eski Oyunlar İçin): {'[AÇIK]' if game.use_win32_prefix else '[KAPALI]'}")
-        print(f"2) Çevre Değişkenleri: {game.env_vars or 'Yok'}")
-        print(f"3) DLL Overrides: {game.dll_overrides.strip(', ') or 'Yok'}")
-        print(f"4) DLSS / FSR / NVAPI Upscaling: {'[AÇIK]' if getattr(game, 'use_upscaling', False) else '[KAPALI]'}")
-        print(f"5) DXVK Ekran Göstergesi (HUD): {'[AÇIK]' if getattr(game, 'use_dxvk_hud', False) else '[KAPALI]'}")
-        print(f"6) DXVK Kapat (Wined3D): {'[AÇIK]' if game.use_wined3d else '[KAPALI]'}")
-        print(f"7) Esync/Fsync Kapat: {'[AÇIK]' if game.disable_esync else '[KAPALI]'}")
-        print(f"8) FPS Sınırlandırıcı: {getattr(game, 'fps_limit', '') or 'Yok'}")
-        print(f"9) Gamemode: {'[AÇIK]' if game.use_gamemode else '[KAPALI]'}")
-        print(f"10) Gamescope (Gelişmiş Çözünürlük/FSR): {'[AÇIK]' if getattr(game, 'use_gamescope', False) else '[KAPALI]'}")
-        print(f"11) Gamescope Çözünürlüğü: {getattr(game, 'gamescope_res', '1920x1080')}")
-        print(f"12) Mangohud: {'[AÇIK]' if game.use_mangohud else '[KAPALI]'}")
-        print(f"13) Masaüstü Çözünürlüğü: {game.virtual_desktop_res}")
-        print(f"14) Parametreler: {game.arguments or 'Yok'}")
-        print(f"15) Sanal Masaüstü: {'[AÇIK]' if game.use_virtual_desktop else '[KAPALI]'}")
-        print(f"16) Tek Çekirdek Modu (CPU 0): {'[AÇIK]' if game.use_single_core else '[KAPALI]'}")
-        print(f"17) Windows XP Modu: {'[AÇIK]' if game.force_winxp else '[KAPALI]'}")
-        print(f"18) Winetricks: {game.winetricks or 'Yok (Sürekli kurulum)'}")
-        print(f"19) X11 Zorla (Wayland Kapat): {'[AÇIK]' if game.force_x11 else '[KAPALI]'}")
-        print("20) Winecfg Aç")
+        print(f"2) DLL Overrides: {game.dll_overrides.strip(', ') or 'Yok'}")
+        print(f"3) Winetricks: {game.winetricks or 'Yok (Sürekli kurulum)'}")
+        print("4) Winecfg Aç")
+        print(f"5) Esync/Fsync Kapat: {'[AÇIK]' if game.disable_esync else '[KAPALI]'}")
+        print(f"6) Windows XP Modu: {'[AÇIK]' if game.force_winxp else '[KAPALI]'}")
         print("q) Geri Dön")
-        if game.dll_overrides:
-            game.dll_overrides = re.sub(r"(?<=[nbd]),(?=[a-zA-Z0-9_]+=)", ";", game.dll_overrides)
-            game.dll_overrides = game.dll_overrides.strip("; ").replace(";;", ";")
-        sub_ans = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
-        if sub_ans == "1":
+        print(f"({_t('help_hint')}: esgo help dll, esgo help winetricks)")
+        sub = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
+        if sub == '1':
             game.use_win32_prefix = not game.use_win32_prefix
             if game.use_win32_prefix:
                 print("\n[ÖNEMLİ] 32-bit moduna geçildi. Değişikliğin etkili olması için")
                 print("bir sonraki çalıştırmada '--prefixclear' kullanmalısınız!")
                 input("Devam etmek için Enter...")
-        elif sub_ans == "2":
-            print(f"Mevcut Değişkenler: {game.env_vars or 'Yok'}")
-            print("Örnek kullanım: DXVK_HUD=1 MANGOHUD=1")
-            game.env_vars = input("Yeni çevre değişkenleri (Temizlemek için Enter): ").strip()
-        elif sub_ans == "3":
+        elif sub == '2':
             _edit_dll_overrides(game)
-        elif sub_ans == "4":
-            game.use_upscaling = not getattr(game, "use_upscaling", False)
-        elif sub_ans == "5":
-            game.use_dxvk_hud = not getattr(game, "use_dxvk_hud", False)
-        elif sub_ans == "6":
-            game.use_wined3d = not game.use_wined3d
-        elif sub_ans == "7":
+        elif sub == '3':
+            game.winetricks = input("Oyun ile başlatılacak kalıcı paketler (Zorunlu değilse boş bırakın): ").strip() or game.winetricks
+        elif sub == '4':
+            from esgo.runners.executor import run_in_game_prefix
+
+            print("\n[BİLGİ] Winecfg başlatılıyor...")
+            run_in_game_prefix(game, "winecfg", config)
+        elif sub == '5':
             game.disable_esync = not game.disable_esync
-        elif sub_ans == "8":
-            game.fps_limit = input("Maksimum FPS Sınırı (Kapatmak için boş bırakın, Örn: 60): ").strip()
-        elif sub_ans == "9":
-            game.use_gamemode = not game.use_gamemode
-        elif sub_ans == "10":
-            game.use_gamescope = not getattr(game, "use_gamescope", False)
-        elif sub_ans == "11":
-            game.gamescope_res = input("Gamescope çözünürlüğü (Örn: 1920x1080): ").strip() or "1920x1080"
-        elif sub_ans == "12":
-            game.use_mangohud = not game.use_mangohud
-        elif sub_ans == "13":
-            game.virtual_desktop_res = input("Masaüstü çözünürlüğü (Örn: 1024x768): ").strip() or "1280x720"
-        elif sub_ans == "14":
-            print(f"Mevcut Argümanlar: {game.arguments or 'Yok'}")
-            game.arguments = input("Yeni argümanlar (Temizlemek için Enter): ").strip()
-        elif sub_ans == "15":
-            game.use_virtual_desktop = not game.use_virtual_desktop
-        elif sub_ans == "16":
-            game.use_single_core = not game.use_single_core
-        elif sub_ans == "17":
+        elif sub == '6':
             game.force_winxp = not game.force_winxp
             if game.force_winxp:
                 print("\n[BİLGİ] Windows XP uyumluluk modu aktif. Temiz başlangıç için")
                 print("'--prefixclear' kullanılması önerilir.")
                 input("Devam etmek için Enter...")
-        elif sub_ans == "18":
-            game.winetricks = input("Oyun ile başlatılacak kalıcı paketler (Zorunlu değilse boş bırakın): ").strip() or game.winetricks
-        elif sub_ans == "19":
-            game.force_x11 = not game.force_x11
-        elif sub_ans == "20":
-            from esgo.runners.executor import run_in_game_prefix
-
-            print("\n[BİLGİ] Winecfg başlatılıyor...")
-            run_in_game_prefix(game, "winecfg", config)
-        elif sub_ans == "q":
+        elif sub == 'q':
             break
+        else:
+            print("Geçersiz seçim.")
+
+
+def _compat_perf_menu(game: GameEntry) -> None:
+    """
+    Performans grubu ayarlarını yönetir (FPS, Gamemode, ortam değişkenleri).
+
+    Args:
+        game (GameEntry): Güncellenecek oyun nesnesi.
+
+    Returns:
+        None: Kullanıcı 'q' ile dönene kadar döngüde kalır.
+    """
+    while True:
+        print(f"\n--- {game.name} Performans ---")
+        print(f"1) FPS Sınırlandırıcı: {getattr(game, 'fps_limit', '') or 'Yok'}")
+        print(f"2) Gamemode: {'[AÇIK]' if game.use_gamemode else '[KAPALI]'}")
+        print(f"3) Mangohud: {'[AÇIK]' if game.use_mangohud else '[KAPALI]'}")
+        print(f"4) Tek Çekirdek Modu (CPU 0): {'[AÇIK]' if game.use_single_core else '[KAPALI]'}")
+        print(f"5) Çevre Değişkenleri: {game.env_vars or 'Yok'}")
+        print(f"6) Parametreler: {game.arguments or 'Yok'}")
+        print("q) Geri Dön")
+        print(f"({_t('help_hint')}: esgo help gamemode, esgo help arguments)")
+        sub = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
+        if sub == '1':
+            game.fps_limit = input("Maksimum FPS Sınırı (Kapatmak için boş bırakın, Örn: 60): ").strip()
+        elif sub == '2':
+            game.use_gamemode = not game.use_gamemode
+        elif sub == '3':
+            game.use_mangohud = not game.use_mangohud
+        elif sub == '4':
+            game.use_single_core = not game.use_single_core
+        elif sub == '5':
+            print(f"Mevcut Değişkenler: {game.env_vars or 'Yok'}")
+            print("Örnek kullanım: DXVK_HUD=1 MANGOHUD=1")
+            game.env_vars = input("Yeni çevre değişkenleri (Temizlemek için Enter): ").strip()
+        elif sub == '6':
+            print(f"Mevcut Argümanlar: {game.arguments or 'Yok'}")
+            game.arguments = input("Yeni argümanlar (Temizlemek için Enter): ").strip()
+        elif sub == 'q':
+            break
+        else:
+            print("Geçersiz seçim.")
+
+
+def _edit_compat_menu(game: GameEntry, config: EsgoConfig) -> None:
+    """
+    Uyumluluk ve performans grup menüsünü yönetir.
+
+    Görüntü, Wine uyumluluk ve Performans alt menülerine yönlendirir;
+    kayıt dışarıda (`edit_game_ui` dönüşünde) yapılır.
+
+    Args:
+        game (GameEntry): Güncellenecek oyun nesnesi.
+        config (EsgoConfig): Global ayarlar (wine alt menüsüne devredilir).
+
+    Returns:
+        None: Kullanıcı 'q' ile dönene kadar döngüde kalır.
+    """
+    while True:
+        _normalize_dll_overrides(game)
+        print(f"\n--- {game.name} Uyumluluk ve Performans ---")
+        print("[UYARI] Ayarları kaydetmek için 'q' ile geri dönmelisiniz!")
+        print(f"1) {_t('compat_group_display')}")
+        print(f"2) {_t('compat_group_wine')}")
+        print(f"3) {_t('compat_group_perf')}")
+        print("q) Geri Dön")
+        sub_ans = input("\nDeğiştirmek istediğiniz seçeneği girin: ").strip().lower()
+        if sub_ans == '1':
+            _compat_display_menu(game)
+        elif sub_ans == '2':
+            _compat_wine_menu(game, config)
+        elif sub_ans == '3':
+            _compat_perf_menu(game)
+        elif sub_ans == 'q':
+            break
+        else:
+            print("Geçersiz seçim.")
 
 
 def edit_game_ui(game: GameEntry) -> None:
@@ -639,6 +780,7 @@ def edit_game_ui(game: GameEntry) -> None:
             game.epic_offline = not getattr(game, 'epic_offline', False)
 
         if ans == '1':
+            old_exe = game.exe_path
             val = input("Yeni EXE yolu (Seçmek için 'sec'): ").strip().strip("\"'")
             if val.lower() == 'sec':
                  try:
@@ -649,6 +791,8 @@ def edit_game_ui(game: GameEntry) -> None:
                      print(f"[UYARI] Grafik dosya seçici açılamadı: {e}")
             elif val:
                  game.exe_path = val
+            if game.exe_path and game.exe_path != old_exe:
+                _warn_if_missing(game.exe_path, "EXE yolu")
         elif ans == '2':
             _apply_preset_to_game(game)
         elif ans == '3':
@@ -661,6 +805,7 @@ def edit_game_ui(game: GameEntry) -> None:
                 print("Prefix temizlendi.")
             elif new_val:
                 game.custom_prefix = new_val
+                _warn_if_missing(game.custom_prefix, "Prefix yolu")
         elif ans == '5':
             new_p = _prompt_proton_selection()
             if new_p: 
@@ -713,6 +858,7 @@ def menu_add_game_manual(games: list[GameEntry]):
         setup_path = setup_input
 
     if setup_path:
+        _warn_if_missing(setup_path, "Kurulum dosyası")
         print(f"\n[SİSTEM] Kurulum belirlenen ortamda başlatılıyor: {setup_path}")
         from esgo.runners.executor import launch_game
         temp_game = GameEntry(name=name, exe_path=setup_path, custom_wine=custom_wine, custom_prefix=custom_prefix, winetricks=winetricks_pre)
@@ -748,6 +894,8 @@ def menu_add_game_manual(games: list[GameEntry]):
         print("[HATA] Oyun .exe yolu belirtilmedi. İşlem iptal ediliyor.")
         return
 
+    _warn_if_missing(final_exe, "Oyun EXE")
+
     new_game = GameEntry(
         name=name,
         exe_path=final_exe,
@@ -760,7 +908,40 @@ def menu_add_game_manual(games: list[GameEntry]):
     save_games(games)
     print(f"\n[MÜKEMMEL] '{name}' {_t('manual_add_success')}")
 
-def import_epic_games(games: list[GameEntry]):
+def import_all_games(games: list[GameEntry]) -> None:
+    """
+    Kurulu Epic Games ve GOG oyunlarını tek adımda ESGO kütüphanesine aktarır.
+
+    Önce Legendary taraması (`import_epic_games`), ardından gogdl taraması
+    (`import_gog_games`) çalışır; her ikisi de verilen listeyi yerinde günceller
+    ve sonucu diske yazar.
+
+    Args:
+        games (list[GameEntry]): Mevcut ESGO oyun listesi (yerinde güncellenir).
+
+    Returns:
+        None
+    """
+    import_epic_games(games)
+    import_gog_games(games)
+    import_steam_games(games)
+
+
+def import_epic_games(games: list[GameEntry]) -> None:
+    """
+    Legendary üzerinden kurulu Epic Games oyunlarını ESGO kütüphanesine aktarır.
+
+    Her kayıt için `install_path / executable` yolunun diskte gerçekten var
+    olduğu doğrulanır; bulunamayan kayıtlar uyarıyla atlanır. Windows manifest
+    kaynaklı harf büyüklüğü farkları (`redprelauncher.exe` / `REDprelauncher.exe`)
+    `_resolve_case_insensitive_exe` ile tolere edilir.
+
+    Args:
+        games (list[GameEntry]): Mevcut ESGO oyun listesi (yerinde güncellenir).
+
+    Returns:
+        None: Sonuçlar `save_games` ile diske yazılır, ekrana özet basılır.
+    """
     from esgo.platforms.epic import EpicPlatform
     epic = EpicPlatform()
     logger.info("Epic oyunlari iceri aktariliyor...")
@@ -788,11 +969,12 @@ def import_epic_games(games: list[GameEntry]):
             print(f"[UYARI] Güvenli olmayan kurulum yolu atlandı: {install_path}")
             continue
 
-        full_exe = os.path.normpath(str(Path(install_path) / exe))
+        candidate_exe = os.path.normpath(str(Path(install_path) / exe))
 
-        if not os.path.exists(full_exe):
+        full_exe = _resolve_case_insensitive_exe(candidate_exe)
+        if full_exe is None:
             skipped_missing += 1
-            print(f"[UYARI] Dosya bulunamadığı için atlandı: {title} ({full_exe})")
+            print(f"[UYARI] Dosya bulunamadığı için atlandı: {title} ({candidate_exe})")
             continue
         
         # Eğer aynı path ekliyse veya platform_id ekliyse es geç
