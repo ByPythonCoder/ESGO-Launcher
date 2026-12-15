@@ -1,10 +1,34 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Winetricks Yönetimi Sunum Modülü.
+
+Farklı prefix türleri (varsayılan, oyun-özel, manuel) için Winetricks
+GUI veya paket kurulum akışlarını kullanıcıya sunar. Çalıştırma
+`esgo.runners.winetricks_mgr` tarafından yapılır; bu modül yalnızca
+prefix seçimi ve parametre toplama sorumluluğunu taşır.
+"""
+
 import os
+from pathlib import Path
 from esgo.core.library import load_games
 from esgo.core.config import load_config
 from esgo.core.i18n import _t
 from esgo.runners.winetricks_mgr import is_winetricks_available, run_winetricks
 
-def menu_winetricks():
+
+def menu_winetricks() -> None:
+    """
+    Winetricks prefix seçim ve paket kurulum menüsünü yönetir.
+
+    Önce `is_winetricks_available` ile araç varlığını doğrular; ardından
+    kullanıcıdan prefix türü ve eylem (GUI/paket) seçimi alır ve
+    `run_winetricks` çağrısına devreder.
+
+    Returns:
+        None: Kullanıcı 'q' ile çıkana kadar döngüde kalır; araç yoksa erken döner.
+    """
     config = load_config()
     
     if not is_winetricks_available():
@@ -49,7 +73,7 @@ def menu_winetricks():
                 i = int(g_ans) - 1
                 if 0 <= i < len(games):
                     selected = games[i]
-                    prefix = selected.custom_prefix or (os.path.join(config.prefix_path, selected.safe_name()) if config.prefix_path else "")
+                    prefix = selected.custom_prefix or (str(Path(config.prefix_path) / selected.safe_name()) if config.prefix_path else "")
                     proton = selected.custom_wine or proton
                     game_name = selected.name
                     if not prefix: 

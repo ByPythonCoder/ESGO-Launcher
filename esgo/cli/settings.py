@@ -1,3 +1,15 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Global Ayarlar Sunum Modülü.
+
+Dil, indirme/prefix/proton yolları, verbose modu ve launch method gibi
+global yapılandırma seçeneklerini kullanıcıya sunar. Okuma/yazma
+`esgo.core.config.load_config/save_config` üzerinden yapılır; bu modül
+yalnızca CLI sunumu ve doğrulama istemlerinden sorumludur.
+"""
+
 import os
 from esgo.core import logger
 from esgo.core.config import load_config, save_config
@@ -5,7 +17,18 @@ from esgo.runners.proton_finder import get_installed_protons
 from esgo.core.i18n import _t, set_language
 from esgo.core.cli_utils import get_single_char
 
-def menu_settings():
+
+def menu_settings() -> None:
+    """
+    Global ayarlar menüsünü gösterir ve kullanıcı değişikliklerini kaydeder.
+
+    `EsgoConfig` alanlarını listeler; dil değişiminde `set_language` çağrılır,
+    diğer alanlarda `save_config` ile atomik kayıt yapılır. Proton seçimi
+    `get_installed_protons` ile doldurulur.
+
+    Returns:
+        None: Kullanıcı geri dönene kadar döngüde kalır.
+    """
     """Genel ayarların, yapılandırmaların yapılacağı alt menü."""
     config = load_config()
     
@@ -19,6 +42,8 @@ def menu_settings():
         print(f"6) {_t('settings_update_tools')}")
         verbose_state = _t('enabled') if getattr(config, 'verbose_output', True) else _t('disabled')
         print(f"7) {_t('settings_verbose')}: {verbose_state}")
+        launch_method_display = _t('settings_launch_method_native') if config.launch_method == "native" else _t('settings_launch_method_umurun')
+        print(f"8) {_t('settings_launch_method')}: {launch_method_display}")
         print(f"*) {_t('log_folder_auto')}: {config.get_log_dir()}")
         print(f"q) {_t('menu_back')}")
         
@@ -79,7 +104,7 @@ def menu_settings():
         elif choice == '6':
             from esgo.core.tool_downloader import download_tool
             print(f"\n=== {_t('settings_tool_update_title')} ===")
-            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton"]
+            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
             for t in tools:
                 download_tool(t)
             print(f"\n[{_t('info')}] {_t('settings_tools_updated')}")
@@ -89,6 +114,24 @@ def menu_settings():
             save_config(config)
             state = _t('enabled') if config.verbose_output else _t('disabled')
             print(f"\n[{_t('info')}] {_t('settings_verbose_changed').format(state=state)}")
+        elif choice == '8':
+            print(f"\n--- {_t('settings_launch_method_prompt')} ---")
+            print(f"1) {_t('settings_launch_method_native')}: {_t('settings_launch_method_native_desc')}")
+            print(f"2) {_t('settings_launch_method_umurun')}: {_t('settings_launch_method_umurun_desc')}")
+            print(f"q) {_t('cancel')}")
+            method_sel = get_single_char(f"\n{_t('choice')}: ").strip().lower()
+            if method_sel == '1':
+                config.launch_method = "native"
+                save_config(config)
+                print(f"\n[{_t('info')}] {_t('settings_launch_method_changed').format(method=_t('settings_launch_method_native'))}")
+            elif method_sel == '2':
+                import shutil
+                if shutil.which("umu-run"):
+                    config.launch_method = "umu-run"
+                    save_config(config)
+                    print(f"\n[{_t('info')}] {_t('settings_launch_method_changed').format(method=_t('settings_launch_method_umurun'))}")
+                else:
+                    print(f"\n[{_t('warning')}] {_t('settings_umurun_not_found')}")
 
         elif choice == 'q':
             break

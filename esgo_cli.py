@@ -3,12 +3,19 @@
 # Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
 
 import sys
+import os
+import shutil
+import time
 import argparse
-from typing import Optional, List, Dict
+from pathlib import Path
+from typing import Optional, List, Dict, TYPE_CHECKING
 
 from esgo.core import logger
 from esgo.core.config import load_config
 from esgo.core.library import load_games
+
+if TYPE_CHECKING:
+    from esgo.core.download_manager import DownloadTask
 
 def handle_platform_cli(platform_name: str, plat_instance: object, args: argparse.Namespace) -> None:
     """
@@ -53,6 +60,60 @@ def handle_platform_cli(platform_name: str, plat_instance: object, args: argpars
         if hasattr(args, 'import_games'):
             msg += ", --import"
         print(msg)
+
+def _match_kill_targets(active: List[Dict[str, object]], query: Optional[str]) -> List[Dict[str, object]]:
+    """
+    Aktif oyun kayıtları arasından kill hedeflerini seçer.
+
+    Sorgu verilmezse veya "all" ise tüm kayıtlar döner; aksi halde oyun
+    adı (kısmi, harf duyarsız) veya PID dosyası yoluyla eşleşenler seçilir.
+    Eksik alanlı bozuk kayıtlar çökmeden atlanır.
+
+    Args:
+        active (List[Dict[str, object]]): Aktif oyun meta veri sözlükleri.
+        query (Optional[str]): Kullanıcının hedef sorgusu (None olabilir).
+
+    Returns:
+        List[Dict[str, object]]: Eşleşen hedef kayıtlar.
+    """
+    if query in (None, "all"):
+        return list(active)
+    q = query.lower()
+    targets: List[Dict[str, object]] = []
+    for g in active:
+        name = str(g.get("name") or "")
+        pid_file = str(g.get("pid_file") or "")
+        if q in name.lower() or (pid_file and q in pid_file.lower()):
+            targets.append(g)
+    return targets
+
+def _wait_download_task(task: "DownloadTask") -> None:
+    """
+    Doğrulama görevini bitene kadar ön planda izler; Ctrl-C durdurur.
+
+    Tek seferlik CLI çağrılarında süreç çıkarsa çocuk boru kapanmasından
+    öldüğü için (SIGPIPE) bekleme zorunludur.
+
+    Args:
+        task (DownloadTask): İzlenecek indirme/doğrulama görevi.
+
+    Returns:
+        None
+    """
+    try:
+        while task.status in ("Başlatılıyor", "İndiriliyor", "Duraklatıldı"):
+            print(f"\r[{task.status}] {task.progress} | {task.speed} | {task.eta}      ", end="", flush=True)
+            time.sleep(2.0)
+    except KeyboardInterrupt:
+        print()
+        task.stop()
+        print("[İPTAL] Doğrulama durduruldu.")
+        return
+    print()
+    if task.status == "Tamamlandı":
+        print("[BAŞARILI] Doğrulama tamamlandı.")
+    else:
+        print(f"[{task.status}] {task.progress} {task.eta}")
 
 def main() -> None:
     """
@@ -126,6 +187,12 @@ def main() -> None:
     kill_parser.add_argument("--list", "-l", action="store_true", dest="kill_list", help="Aktif/yetim oyunları listele")
     kill_parser.add_argument("--force", "-f", action="store_true", help="Onay sormadan sonlandır")
 
+    # Downloads komutu
+    subparsers.add_parser("downloads", help="İndirme yöneticisi menüsünü açar")
+
+    # Logs komutu
+    subparsers.add_parser("logs", help="Log görüntüleme menüsünü açar")
+
     # Update Tools komutu
     up_parser = subparsers.add_parser("update-tools", aliases=["update-package"], help="Gerekli araçları (legendary, nile vb.) indirir ve günceller")
     up_parser.add_argument("name", nargs="?", help="Güncellenecek aracın adı (boş bırakılırsa hepsi güncellenir)")
@@ -177,7 +244,16 @@ def main() -> None:
             if sub:
                 sub.print_help()
             else:
-                print(f"[HATA] Bilinmeyen komut: {args.subcommand}")
+                from esgo.core.help_topics import get_topic, list_topics
+
+                from esgo.core.i18n import get_language
+
+                text = get_topic(args.subcommand, get_language())
+                if text:
+                    print(text)
+                else:
+                    print(f"[HATA] Bilinmeyen komut/konu: {args.subcommand}")
+                    print("Konular: " + ", ".join(list_topics()))
             sys.exit(0)
         parser.print_help()
         sys.exit(0)
@@ -262,7 +338,9 @@ def main() -> None:
             game = games[idx]
             if game.source == "epic" and game.platform_id:
                 from esgo.platforms.epic import EpicPlatform
-                EpicPlatform().verify_game(game.platform_id)
+                task = EpicPlatform().verify_game(game.platform_id)
+                if task is not None:
+                    _wait_download_task(task)
             else:
                 print("[HATA] Şu anda sadece Epic Games (Legendary) oyunları doğrulanabilir.")
         else:
@@ -295,36 +373,41 @@ def main() -> None:
                 for g in active:
                     orphan_tag = "[YETİM] " if g.get("orphan") else ""
                     alive_tag = "[ÇALIŞIYOR]" if g.get("alive") else "[KAPANDI]"
-                    print(f"  {orphan_tag}{g['name']} {alive_tag}")
-                    print(f"       PID dosyası: {g['pid_file']}")
+                    print(f"  {orphan_tag}{g.get('name', '?')} {alive_tag}")
+                    print(f"       PID dosyası: {g.get('pid_file', '?')}")
             sys.exit(0)
 
         if not active:
             print("[BİLGİ] Sonlandırılacak aktif oyun bulunamadı.")
             sys.exit(0)
 
-        targets = []
-        if args.target == "all":
-            targets = active
-        else:
-            q = args.target.lower()
-            for g in active:
-                if q in g["name"].lower() or q in g["pid_file"]:
-                    targets.append(g)
+        targets = _match_kill_targets(active, args.target)
 
         if not targets:
             print(f"[HATA] '{args.target}' ile eşleşen oyun bulunamadı.")
             sys.exit(1)
 
         for g in targets:
-            name = g["name"]
+            name = str(g.get("name") or "?")
+            pid_file = str(g.get("pid_file") or "")
+            if not pid_file:
+                print(f"[UYARI] '{name}' için PID dosyası yok, atlandı.")
+                continue
             if not args.force:
                 ans = input(f"'{name}' sonlandırılsın mı? (e/H): ").strip().lower()
                 if ans != 'e':
                     print(f"[İPTAL] '{name}' atlandı.")
                     continue
-            killed = kill_game_by_pid_file(g["pid_file"])
+            killed = kill_game_by_pid_file(pid_file)
             print(f"[SONLANDIRILDI] '{name}' — {killed} süreç öldürüldü.")
+
+    elif args.command == "downloads":
+        from esgo.cli.downloads import menu_downloads
+        menu_downloads()
+
+    elif args.command == "logs":
+        from esgo.cli.logs_menu import menu_logs
+        menu_logs()
 
     elif args.command == "epic":
         from esgo.platforms.epic import EpicPlatform
@@ -369,7 +452,7 @@ def main() -> None:
         if args.name:
             download_tool(args.name)
         else:
-            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton"]
+            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
             for t in tools:
                 download_tool(t)
         print("\n[TAMAMLANDI] Araçlar kontrol edildi ve güncellendi.")
