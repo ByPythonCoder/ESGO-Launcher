@@ -299,6 +299,12 @@ def uninstall_game(games: list[GameEntry], idx: int, force: bool = False, delete
             NilePlatform().uninstall_game(game.platform_id)
         except Exception as e:
             print(f"[UYARI] Amazon (Nile) üzerinden kaldırılamadı: {e}")
+    elif game.source == "steam":
+        from esgo.platforms.steam import SteamPlatform
+        try:
+            SteamPlatform().uninstall_game(game.platform_id)
+        except Exception as e:
+            print(f"[UYARI] Steam (Vapor) üzerinden kaldırılamadı: {e}")
     
     # Prefix silme (force varsa veya kullanıcı 'e' derse)
     rm_prefix = 'e' if force else input("Oyunun Prefix (Wine ortamı) klasörü silinsin mi? (e/h): ").strip().lower()
@@ -875,3 +881,56 @@ def import_gog_games(games: list[GameEntry]):
         print("\n[BİLGİ] Yeni GOG oyunu bulunamadı (zaten eklenmiş olabilir).")
     if skipped_missing:
         print(f"[BİLGİ] {skipped_missing} GOG kaydı EXE dosyası bulunamadığı için içe aktarılmadı.")
+
+
+def import_steam_games(games: list[GameEntry]) -> None:
+    """
+    Vapor üzerinden kurulu Steam oyunlarını ESGO kütüphanesine aktarır.
+
+    Steam oyunları vapor üzerinden başlatıldığı için `exe_path` boş kalır;
+    başlatma `vapor launch <appid>` ile yapılır (bkz. runners/executor).
+
+    Args:
+        games (list[GameEntry]): Mevcut ESGO oyun listesi (yerinde güncellenir).
+
+    Returns:
+        None: Sonuçlar `save_games` ile diske yazılır, ekrana özet basılır.
+    """
+    from esgo.platforms.steam import SteamPlatform
+
+    steam = SteamPlatform()
+    logger.info("Steam oyunlari iceri aktariliyor...")
+    print(_t('scanning_steam'))
+    installed_list = steam.get_installed_games()
+
+    if not installed_list:
+        print("[BİLGİ] vapor üzerinden kurulu Steam oyunu bulunamadı.")
+        return
+
+    count = 0
+    existing_ids = {g.platform_id for g in games if g.source == "steam"}
+
+    for g in installed_list:
+        app_name = g.get('app_name')
+        title = g.get('title')
+        if not app_name or app_name in existing_ids:
+            continue
+
+        games.append(
+            GameEntry(
+                name=title or app_name,
+                exe_path="",
+                source="steam",
+                platform_id=app_name,
+                custom_prefix="",
+                custom_wine="",
+            )
+        )
+        existing_ids.add(app_name)
+        count += 1
+
+    if count > 0:
+        save_games(games)
+        print(f"\n[BAŞARILI] {count} Steam oyunu içe aktarıldı.")
+    else:
+        print("\n[BİLGİ] Yeni Steam oyunu bulunamadı (zaten eklenmiş olabilir).")

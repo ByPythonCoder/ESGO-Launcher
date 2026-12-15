@@ -1,0 +1,427 @@
+# SPDX-License-Identifier: MIT-only
+# Copyright (c) 2026 ByPythonCoder / ESGO Launcher. All rights reserved.
+
+"""
+Steam Platform Entegrasyonu Modülü.
+
+`vapor` CLI aracını (Aurora'nın legendary tarzı komut arayüzü) kullanarak
+Steam kütüphanesine bağlanma, oturum açma/kapatma, oyunları listeleme,
+indirme, doğrulama ve kurulu oyunları tespit etme işlemlerini yürütür.
+
+Vapor, legendary/gogdl ile aynı desende harici bir araçtır: makine çıktısı
+`--json` ile stdout'tan alınır, ilerleme/promptlar stderr'de kalır.
+"""
+
+import json
+import subprocess
+from typing import Optional
+
+from esgo.core import logger
+from esgo.core.i18n import _t
+from esgo.core.tool_manager import get_tool_path
+from esgo.platforms.base import BasePlatform
+
+
+def _loads_json(text: str):
+    """
+    Vapor çıktısındaki JSON'u ayrıştırır.
+
+    Vapor `--json` modunda stdout'a yalnızca JSON basar; yine de çıktıda
+    karışık metin olabileceği durumlara karşı ilk köşeli ayraç bloğuna düşer.
+
+    Args:
+        text (str): Ayrıştırılacak metin.
+
+    Returns:
+        object: Ayrıştırılmış JSON verisi veya None.
+    """
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        pass
+    for opener, closer in (("[", "]"), ("{", "}")):
+        start = text.find(opener)
+        end = text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except ValueError:
+                continue
+    return None
+
+
+class SteamPlatform(BasePlatform):
+    """
+    Vapor CLI aracı üzerinden Steam platformunu yöneten adaptör sınıfı.
+    """
+
+    def __init__(self) -> None:
+        """
+        SteamPlatform örneğini başlatır ve vapor aracının dosya yolunu çözümler.
+        """
+        self.bin_path: str = get_tool_path("vapor")
+
+    def _require_bin(self) -> bool:
+        """
+        Vapor binary'si yoksa hata basıp False döndürür.
+        """
+        if not self.bin_path:
+            print(f"[{_t('error')}] {_t('tool_missing_update')}")
+            return False
+        return True
+
+    def is_authenticated(self) -> bool:
+        """
+        Kullanıcının Steam hesabında oturum açıp açmadığını kontrol eder.
+
+        Returns:
+            bool: Giriş yapılmışsa True, aksi halde False.
+        """
+        if not self._require_bin():
+            return False
+        try:
+            res = subprocess.run([self.bin_path, "--json", "status"], capture_output=True, text=True, timeout=60)
+            data = _loads_json(res.stdout)
+            return isinstance(data, dict) and bool(data.get("logged_in"))
+        except Exception as e:
+            logger.debug(f"Steam auth kontrol hatasi: {e}")
+            return False
+
+    def login(self) -> None:
+        """
+        Steam hesabına vapor aracıyla giriş yapar.
+
+        Terminal vapor'a devredilir; şifre (gizli prompt) veya QR kodu
+        (Steam mobil uygulaması) ile giriş yapılır. Kayıtlı oturum Aurora
+        GUI ile paylaşılır.
+        """
+        if not self._require_bin():
+            return
+
+        print(f"\n--- {_t('steam_login_title')} ---")
+        print(_t("steam_login_hint"))
+        try:
+            choice = input(_t("steam_login_choice")).strip().lower()
+        except EOFError:
+            choice = ""
+        cmd = [self.bin_path, "auth", "--qr"] if choice == "q" else [self.bin_path, "auth"]
+        try:
+            result = subprocess.run(cmd)
+            if result.returncode != 0:
+                print(f"\n[{_t('error')}] Vapor auth işlemi başarısız oldu (hata kodu: {result.returncode}).")
+        except FileNotFoundError:
+            print(f"\n[{_t('error')}] Vapor binary bulunamadı: {self.bin_path}")
+        except Exception as e:
+            print(f"\n[{_t('error')}] Vapor auth sırasında beklenmeyen bir hata oluştu: {e}")
+            logger.error(f"Vapor auth hatası: {e}")
+
+    def logout(self) -> None:
+        """
+        Steam oturumunu sonlandırır ve yerel kayıtlı oturumu siler.
+
+        Dikkat: Kayıtlı oturum Aurora GUI ile paylaşıldığı için vapor
+        `auth --delete` Aurora'da da çıkış yapar.
+        """
+        if not self._require_bin():
+            return
+
+        print(f"\n--- {_t('steam_logout_title')} ---")
+        print(_t("steam_logout_warn"))
+        try:
+            res = subprocess.run([self.bin_path, "--json", "status"], capture_output=True, text=True, timeout=60)
+            data = _loads_json(res.stdout)
+            accounts = data.get("accounts") if isinstance(data, dict) else None
+            account = accounts[0].get("account") if accounts else None
+            if not account:
+                print(f"[{_t('info')}] {_t('no_games')}")
+                return
+            subprocess.run([self.bin_path, "auth", "--delete", str(account)], timeout=30)
+            print(_t("logout_success"))
+            logger.info("Steam oturumu kapatildi.")
+        except Exception as e:
+            logger.error(f"Steam logout hatasi: {e}")
+
+    def get_games(self) -> list[dict[str, object]]:
+        """
+        Steam hesabında bulunan tüm oyunların listesini döndürür.
+
+        Returns:
+            list[dict[str, object]]: Oyunların app_name (appid) ve title bilgilerini içeren liste.
+        """
+        if not self._require_bin():
+            return []
+
+        print(_t("steam_fetching_library"))
+        try:
+            res = subprocess.run([self.bin_path, "--json", "list"], capture_output=True, text=True, timeout=180)
+            data = _loads_json(res.stdout)
+            if isinstance(data, list):
+                return [
+                    {"app_name": str(g.get("app_id")), "title": g.get("name")}
+                    for g in data
+                    if isinstance(g, dict) and g.get("app_id") is not None
+                ]
+        except Exception as e:
+            logger.error(f"Steam listesi alinamadi: {e}")
+        return []
+
+    def get_installed_games(self) -> list[dict[str, object]]:
+        """
+        Vapor tarafından sisteme kurulmuş oyunları listeler.
+
+        Returns:
+            list[dict[str, object]]: Kurulu oyunların sözlük listesi.
+            `exe` alanı boştur; Steam oyunları vapor üzerinden başlatılır.
+        """
+        if not self._require_bin():
+            return []
+
+        try:
+            res = subprocess.run([self.bin_path, "--json", "list-installed"], capture_output=True, text=True, timeout=60)
+            data = _loads_json(res.stdout)
+            if isinstance(data, list):
+                return [
+                    {
+                        "app_name": str(g.get("app_id")),
+                        "title": g.get("name"),
+                        "exe": "",
+                        "path": g.get("install_dir"),
+                        "prefix": g.get("library", ""),
+                        "wine": "",
+                    }
+                    for g in data
+                    if isinstance(g, dict) and g.get("app_id") is not None
+                ]
+        except Exception as e:
+            logger.error(f"Steam kurulu oyun listesi alinamadi: {e}")
+        return []
+
+    def install_game(self, app_name: str, install_path: str, title: str = "") -> None:
+        """
+        Belirtilen Steam oyununu arka plan indirme kuyruğuna ekler ve başlatır.
+
+        Args:
+            app_name (str): Oyunun Steam appid tanımlayıcısı.
+            install_path (str): Kütüphane dizini (`steamapps` klasörünü içerecek kök).
+            title (str, optional): Oyunun başlığı.
+        """
+        if not self._require_bin():
+            return
+
+        from esgo.core.download_manager import DownloadManager
+
+        existing = DownloadManager().find_task_for_app(app_name)
+        if existing is not None:
+            print(f"[{_t('info')}] {_t('download_already_queued').format(status=existing.status)}")
+            return
+
+        print("\n" + _t("steam_download_started").format(title=title or app_name))
+        cmd = [self.bin_path, "install", str(app_name), "-y"]
+        if install_path:
+            cmd.extend(["--library", install_path])
+
+        def verify_install() -> bool:
+            installed_games = self.get_installed_games()
+            return any(g.get("app_name") == app_name for g in installed_games)
+
+        DownloadManager().add_download(
+            title or app_name,
+            "Steam",
+            cmd,
+            post_check=verify_install,
+            resume_meta={"platform": "steam", "app_name": app_name, "title": title, "install_path": install_path},
+        )
+
+    def uninstall_game(self, app_name: str) -> None:
+        """
+        Belirtilen Steam oyununu Vapor üzerinden kaldırır.
+
+        Args:
+            app_name (str): Oyunun Steam appid tanımlayıcısı.
+        """
+        if not self._require_bin():
+            return
+
+        print("\n" + _t("steam_uninstalling").format(app_name=app_name))
+        try:
+            subprocess.run([self.bin_path, "uninstall", str(app_name), "-y"])
+            logger.info(f"Steam oyunu kaldirildi: {app_name}")
+        except Exception as e:
+            logger.error(f"Steam kaldirma hatasi ({app_name}): {e}")
+
+    def verify_game(self, app_name: str) -> Optional["DownloadTask"]:
+        """
+        Oyunun dosya bütünlüğünü vapor ile doğrular.
+
+        Args:
+            app_name (str): Oyunun Steam appid tanımlayıcısı.
+
+        Returns:
+            Optional[DownloadTask]: Kuyruğa eklenen doğrulama görevi;
+                araç yoksa None.
+        """
+        if not self._require_bin():
+            return None
+
+        print("\n" + _t("steam_verifying").format(app_name=app_name))
+        cmd = [self.bin_path, "verify", str(app_name)]
+        from esgo.core.download_manager import DownloadManager
+
+        return DownloadManager().add_download(
+            app_name + f" ({_t('verify_suffix')})",
+            "Steam",
+            cmd,
+            resume_meta={"platform": "steam-verify", "app_name": app_name, "title": app_name, "install_path": ""},
+        )
+
+    # -- Steam'e ozel ek islevler (BasePlatform'da yok; Platform Yonetimi menu kollarini besler) --
+
+    def achievements(self, app_ref: str) -> Optional[dict[str, object]]:
+        """
+        Bir oyunun basarim listesini ve kilit durumunu vapor'dan alir.
+
+        Args:
+            app_ref (str): AppID veya oyun adi.
+
+        Returns:
+            Optional[dict[str, object]]: vapor JSON objesi; hata/veri yoksa None.
+        """
+        if not self._require_bin():
+            return None
+        try:
+            res = subprocess.run([self.bin_path, "--json", "achievements", str(app_ref)], capture_output=True, text=True, timeout=180)
+            data = _loads_json(res.stdout)
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            logger.error(f"Steam basarimlari alinamadi: {e}")
+            return None
+
+    def cloud_list(self, app_ref: str) -> Optional[dict[str, object]]:
+        """
+        Bir oyunun Steam Cloud kayit listesini vapor'dan alir.
+
+        Args:
+            app_ref (str): AppID veya oyun adi (kurulu oyun olmali).
+
+        Returns:
+            Optional[dict[str, object]]: vapor JSON objesi; hata/veri yoksa None.
+        """
+        if not self._require_bin():
+            return None
+        try:
+            res = subprocess.run([self.bin_path, "--json", "cloud-list", str(app_ref)], capture_output=True, text=True, timeout=180)
+            data = _loads_json(res.stdout)
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            logger.error(f"Steam cloud listesi alinamadi: {e}")
+            return None
+
+    def cloud_sync(self, app_ref: str, keep: Optional[str] = None) -> int:
+        """
+        Steam Cloud kayitlarini vapor uzerinden senkronize eder (terminal devralinir).
+
+        Args:
+            app_ref (str): AppID veya oyun adi.
+            keep (str, optional): Cakismada kullanilacak taraf: "keep-local" veya "keep-cloud".
+
+        Returns:
+            int: Vapor cikis kodu (0 basari).
+        """
+        if not self._require_bin():
+            return 1
+        cmd = [self.bin_path, "cloud-sync", str(app_ref)]
+        if keep in ("keep-local", "keep-cloud"):
+            cmd.append(f"--{keep}")
+        try:
+            return subprocess.run(cmd).returncode
+        except Exception as e:
+            logger.error(f"Steam cloud sync hatasi: {e}")
+            return 1
+
+    def cloud_delete(self, app_ref: str, names: list[str]) -> int:
+        """
+        Buluttan kayit siler (onay ESGO menusunde alinmistir; vapor'a -y verilir).
+
+        Args:
+            app_ref (str): AppID veya oyun adi.
+            names (list[str]): Silinecek bulut dosyasi adlari (raw).
+
+        Returns:
+            int: Vapor cikis kodu (0 basari).
+        """
+        if not self._require_bin():
+            return 1
+        if not names:
+            return 2
+        try:
+            return subprocess.run([self.bin_path, "cloud-delete", str(app_ref), *names, "-y"]).returncode
+        except Exception as e:
+            logger.error(f"Steam cloud silme hatasi: {e}")
+            return 1
+
+    def friends(self) -> Optional[list[dict[str, object]]]:
+        """
+        Arkadas listesini ve cevrimici durumlarini vapor'dan alir.
+
+        Returns:
+            Optional[list[dict[str, object]]]: vapor JSON listesi; hata/veri yoksa None.
+        """
+        if not self._require_bin():
+            return None
+        try:
+            res = subprocess.run([self.bin_path, "--json", "friends"], capture_output=True, text=True, timeout=180)
+            data = _loads_json(res.stdout)
+            return data if isinstance(data, list) else None
+        except Exception as e:
+            logger.error(f"Steam arkadas listesi alinamadi: {e}")
+            return None
+
+    def search(self, term: str) -> Optional[list[dict[str, object]]]:
+        """
+        Magazada isimle arama yapar (giris gerekmez).
+
+        Args:
+            term (str): Arama terimi.
+
+        Returns:
+            Optional[list[dict[str, object]]]: vapor JSON listesi; hata/veri yoksa None.
+        """
+        if not self._require_bin():
+            return None
+        try:
+            res = subprocess.run([self.bin_path, "--json", "search", str(term)], capture_output=True, text=True, timeout=120)
+            data = _loads_json(res.stdout)
+            return data if isinstance(data, list) else None
+        except Exception as e:
+            logger.error(f"Steam aramasi basarisiz: {e}")
+            return None
+
+    def send_message(self, target: str, text: str) -> int:
+        """
+        Bir arkadasa tek seferlik mesaj gonderir (terminal devralinir).
+
+        Returns:
+            int: Vapor cikis kodu (0 basari).
+        """
+        if not self._require_bin():
+            return 1
+        try:
+            return subprocess.run([self.bin_path, "send", str(target), str(text)]).returncode
+        except Exception as e:
+            logger.error(f"Steam mesaj gonderme hatasi: {e}")
+            return 1
+
+    def activate(self, key: str) -> int:
+        """
+        Steam urun anahtarini hesapta kullanir (terminal devralinir).
+
+        Returns:
+            int: Vapor cikis kodu (0 basari).
+        """
+        if not self._require_bin():
+            return 1
+        try:
+            return subprocess.run([self.bin_path, "activate", str(key)]).returncode
+        except Exception as e:
+            logger.error(f"Steam anahtar kullanma hatasi: {e}")
+            return 1

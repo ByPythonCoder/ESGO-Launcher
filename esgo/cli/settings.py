@@ -104,7 +104,7 @@ def menu_settings() -> None:
         elif choice == '6':
             from esgo.core.tool_downloader import download_tool
             print(f"\n=== {_t('settings_tool_update_title')} ===")
-            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton"]
+            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
             for t in tools:
                 download_tool(t)
             print(f"\n[{_t('info')}] {_t('settings_tools_updated')}")

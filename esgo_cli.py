@@ -369,7 +369,7 @@ def main() -> None:
         if args.name:
             download_tool(args.name)
         else:
-            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton"]
+            tools = ["legendary", "nile", "butler", "gogdl", "soda", "proton", "vapor", "steamhost"]
             for t in tools:
                 download_tool(t)
         print("\n[TAMAMLANDI] Araçlar kontrol edildi ve güncellendi.")

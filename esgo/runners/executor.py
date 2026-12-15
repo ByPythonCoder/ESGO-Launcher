@@ -271,8 +271,9 @@ def _validate_exe(game: GameEntry, is_patch: bool) -> tuple[str, bool, bool]:
     """
     Çalıştırılabilir dosyanın varlığını ve PE imzasını doğrular.
 
-    Epic oyunlarda platform_id ile legendary başlatma geçerli sayılır;
-    diğer durumlarda exe'nin dosyada bulunması gerekir. Uyarılar loglanır.
+    Epic oyunlarda platform_id ile legendary başlatma, Steam oyunlarında
+    platform_id ile vapor başlatma geçerli sayılır; diğer durumlarda
+    exe'nin dosyada bulunması gerekir. Uyarılar loglanır.
 
     Args:
         game (GameEntry): Doğrulanacak oyun nesnesi.
@@ -282,7 +283,7 @@ def _validate_exe(game: GameEntry, is_patch: bool) -> tuple[str, bool, bool]:
         tuple[str, bool, bool]: (temizlenmiş exe yolu, epic_launch mı?, geçerli mi?)
     """
     exe = clean_path(game.exe_path)
-    is_epic_launch = game.source == "epic" and bool(game.platform_id) and not is_patch
+    is_epic_launch = game.source in ("epic", "steam") and bool(game.platform_id) and not is_patch
     if (not exe or not os.path.isfile(exe)) and not is_epic_launch:
         msg = f"[HATA] Çalıştırılabilir dosya bulunamadı: {exe}"
         print(msg)
@@ -314,6 +315,10 @@ def _resolve_proton_prefix(
     Returns:
         tuple[str, str, str, bool, bool]: (proton_path, prefix_path, act_proton_path, is_proton, ok)
     """
+    # Steam oyunları vapor (Aurora motoru) üzerinden başlatılır: ESGO'nun
+    # kendi Proton/prefix seçimi uygulanmaz, Steam'in compatdata'sı kullanılır.
+    if game.source == "steam" and not is_patch:
+        return "", "", "", False, True
     proton_path = clean_path(game.custom_wine or config.proton_path)
     prefix_path = clean_path(game.custom_prefix)
     if is_patch:
@@ -339,7 +344,7 @@ def _resolve_proton_prefix(
             if not safe_rmtree(prefix_path):
                 return proton_path, prefix_path, "", False, False
             os.makedirs(prefix_path, exist_ok=True)
-    is_epic_launch = game.source == "epic" and bool(game.platform_id) and not is_patch
+    is_epic_launch = game.source in ("epic", "steam") and bool(game.platform_id) and not is_patch
     if not proton_path or proton_path.lower() == "q":
         if is_epic_launch:
             proton_path = ""
@@ -702,7 +707,7 @@ def launch_game(
     env = os.environ.copy()
     cmd: List[str] = []
     legendary = ""
-    if is_epic_launch:
+    if is_epic_launch and game.source == "epic":
         from esgo.core.tool_manager import get_tool_path
 
         legendary = get_tool_path("legendary")
@@ -797,6 +802,50 @@ def launch_game(
 
     game_dir = os.path.dirname(exe) if exe and os.path.isfile(exe) else os.path.expanduser("~")
 
+    if is_epic_launch:
+        if game.source == "steam":
+            from esgo.core.tool_manager import get_tool_path
+
+            vapor = get_tool_path("vapor")
+            if not vapor:
+                msg = "[HATA] Steam oyunu başlatılamıyor: vapor aracı bulunamadı. Vapor binary'sini '~/.local/share/esgo/bin/vapor' altına kopyalayın veya PATH'e ekleyin (bkz. Aurora docs/CLI.md)."
+                print(msg)
+                logger.error(msg)
+                return
+            # ESGO'nun kendi Proton/prefix ortamını vapor'a miras bırakma:
+            # vapor (Aurora motoru) Steam'in compatdata prefix'ini kendisi
+            # seçer; resmi Steam rotasında da ortamı Steam kurmalıdır.
+            for _key in (
+                "STEAM_COMPAT_DATA_PATH",
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+                "STEAM_COMPAT_APP_ID",
+                "STEAM_COMPAT_INSTALL_PATH",
+                "WINEPREFIX",
+                "DXVK_STATE_CACHE_PATH",
+                "VKD3D_SHADER_CACHE_PATH",
+                "__GL_SHADER_DISK_CACHE",
+                "__GL_SHADER_DISK_CACHE_PATH",
+                "WINEDEBUG",
+            ):
+                env.pop(_key, None)
+            cmd = [vapor, "launch", game.platform_id]
+            if game.arguments:
+                try:
+                    cmd += ["--"] + shlex.split(game.arguments)
+                except ValueError as e:
+                    msg = f"[HATA] Başlatma parametreleri okunamadı: {e}"
+                    print(msg)
+                    logger.error(msg)
+                    return
+        else:
+            cmd = _apply_epic_wrapper(game, config, proton_path, is_proton, prefix_path, act_proton_path, legendary, env)
+            # Wrapper kendi prefix'ini (STEAM_COMPAT_DATA_PATH) atadıysa önbellekleri
+            # oraya yönlendir; prefix_path boşsa bu ikinci çağrı tamamlar.
+            _apply_shader_cache_env(
+                env,
+                prefix_path or env.get("STEAM_COMPAT_DATA_PATH", ""),
+                dry_run=dry_run,
+            )
 
     log_file: str | None = None
     if use_logging and not dry_run:
@@ -806,9 +855,6 @@ def launch_game(
         pass
     else:
         print(f"\n[{game.name}] Başlatılıyor...")
-
-    if is_epic_launch:
-        cmd = _apply_epic_wrapper(game, config, proton_path, is_proton, prefix_path, act_proton_path, legendary, env)
 
     cmd = _apply_command_wrappers(cmd, game)
 

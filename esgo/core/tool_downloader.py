@@ -34,6 +34,8 @@ TOOLS_MAP: dict[str, str] = {
     "gogdl": "Heroic-Games-Launcher/heroic-gogdl",
     "proton": "GloriousEggroll/proton-ge-custom",
     "soda": "bottlesdevs/wine",
+    "vapor": "ByPythonCoder/vapor",
+    "steamhost": "ByPythonCoder/vapor",
 }
 
 # Ağ zaman aşımı süresi (saniye)
@@ -254,6 +256,11 @@ def download_tool(tool_name: str, force: bool = False) -> bool:
 
             # Butler için özel kontrol
             if tool_name == "butler" and "linux" not in name:
+                continue
+
+            # Vapor/Steamhost ayni repodan gelir; "linux" token'i ikisi icin de
+            # gectiginden dogru binary'yi arac adina gore ayirt et
+            if tool_name in ("vapor", "steamhost") and tool_name not in name:
                 continue
 
             if "linux" in name or tool_name in name:

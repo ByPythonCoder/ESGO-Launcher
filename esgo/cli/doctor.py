@@ -186,6 +186,7 @@ def run_doctor() -> None:
     required_tools = ["legendary", "nile", "butler", "gogdl"]
     for tool in required_tools:
         _check_tool(tool)
+    _check_tool("vapor", required=False)
 
     print("\n-- Çalıştırma Ortamı --")
     _check_configured_proton(config)
