@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-16 — vapor `--slim` + ESGO benimsemesi (LEVEL 2-3):** vapor `list --slim` eklendi (773KB→20KB, kimlik alanları); kayıt adımı `register_library` yardımcısına çıktı ve testlere bağlandı (vapor dc0cea3). ESGO `get_games` önce slim deniyor, eski ikilide tam listeye düşüyor. `pytest 128 passed` ✅.
+
 * **2026-12-16 — Kütüphane kaydı upstream'e taşındı (vapor e04bd46):** Asıl kök neden vapor CLI'daydı: `install --library` kütüphaneyi kaydetmiyordu. Vapor artık kurulum öncesi `add_library` çağırıyor (libraries.txt + libraryfolders senkronu); kayıt silinip yeni ikiliyle yeniden kurularak doğrulandı. ESGO tarafındaki ensure/manifest yamaları eski kurulumlar için güvenlik ağı olarak korundu.
 
 * **2026-12-16 — Steam kütüphane kaydı düzeltmesi (LEVEL 2):** Kayıtsız dizine kurulan oyun vapor tarafından başlatılamıyordu (`is not installed`). Artık ESGO, kurulum ve başlatma öncesi indirme dizinini Steam'in `libraryfolders.vdf`'sine yedekli kaydediyor (Steam çalışıyorsa atlıyor). Anomaly Agent gerçek sistemde kaydedildi; vapor artık 2 kütüphaneyi görüyor ve `launch --dry-run` sorunsuz. `pytest 127 passed` ✅.

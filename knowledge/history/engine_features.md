@@ -1,4 +1,8 @@
 # Engine Features
+- 2026-12-16: vapor `--slim` liste çıktısı + ESGO benimsemesi (LEVEL 2-3)
+  - vapor'a `list --slim` / `list-installed --slim` eklendi (dc0cea3): JSON kayıtları kimlik alanlarına iner (773 KB → 20 KB). Kayıt akışı `register_library` yardımcısına çıkarıldı; 2 yeni CLI testi (slim projeksiyonu, kayıt yazımı — env izoleli).
+  - ESGO `get_games` artık önce `--slim` deniyor; eski vapor ikilisi reddederse tam listeye düşüyor (testli). Gerçek çıktıda 49 oyun korundu.
+  - Doğrulama: vapor `cargo test` 11 passed + yeni ikili ESGO bin'e kuruldu; ESGO `pytest 128 passed` ✅
 - 2026-12-15: Madde 9E — Menü fonksiyonları bölündü; Madde 9 tamamlandı (LEVEL 4 planı)
   - `menu_settings` 119→41: `_print_settings_menu`, `_change_language`, `_prompt_and_save_path`, `_change_proton_path`, `_update_all_tools`, `_toggle_verbose`, `_change_launch_method`.
   - `_manage_platform` 148→37: `_print_platform_header`, `_handle_platform_list`, `_handle_platform_import`, `_handle_itch_api_key` ve 6 ` _handle_steam_*` yardımcısı (steam yardımcıları `SteamPlatform` tipiyle işaretlendi).
