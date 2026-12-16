@@ -43,7 +43,7 @@ def test_get_games_maps_app_id_to_app_name(monkeypatch) -> None:
         {"app_name": "730", "title": "Counter-Strike 2"},
         {"app_name": "440", "title": "Team Fortress 2"},
     ]
-    assert captured[0][:3] == ["/bin/vapor", "--json", "list"]
+    assert captured[0] == ["/bin/vapor", "--json", "list", "--slim"]
 
 
 def test_achievements_parsing(monkeypatch) -> None:
@@ -75,6 +75,26 @@ def test_search_parsing(monkeypatch) -> None:
     items = _platform().search("Counter-Strike")
     assert items and items[0]["app_id"] == 730
     assert captured[0][1:] == ["--json", "search", "Counter-Strike"]
+
+
+def test_get_games_falls_back_when_slim_unsupported(monkeypatch) -> None:
+    """Eski vapor --slim'i reddederse tam liste çağrısına düşülür."""
+    captured: list = []
+    payload = json.dumps([{"app_id": 261550, "name": "Mount & Blade II: Bannerlord", "kind": "game"}])
+
+    def fake_run(cmd, capture_output=False, text=True, timeout=None):
+        captured.append(list(cmd))
+        if "--slim" in cmd:
+            return SimpleNamespace(stdout="", stderr="unknown option --slim", returncode=2)
+        return SimpleNamespace(stdout=payload, stderr="", returncode=0)
+
+    monkeypatch.setattr(pr.subprocess, "run", fake_run)
+    games = _platform().get_games()
+    assert [g["app_name"] for g in games] == ["261550"]
+    assert captured == [
+        ["/bin/vapor", "--json", "list", "--slim"],
+        ["/bin/vapor", "--json", "list"],
+    ]
 
 
 def test_get_games_filters_non_game_kinds(monkeypatch) -> None:

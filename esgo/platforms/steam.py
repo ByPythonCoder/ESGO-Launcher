@@ -333,8 +333,12 @@ class SteamPlatform(BasePlatform):
 
         print(_t("steam_fetching_library"))
         try:
-            res = run_capture([self.bin_path, "--json", "list"], timeout=180)
+            res = run_capture([self.bin_path, "--json", "list", "--slim"], timeout=180)
             data = _loads_json(res.stdout)
+            if not isinstance(data, list):
+                # Eski vapor ikilileri --slim'i tanımaz (stderr'e hata basar); tam listeye düş.
+                res = run_capture([self.bin_path, "--json", "list"], timeout=180)
+                data = _loads_json(res.stdout)
             if isinstance(data, list):
                 return [
                     {"app_name": str(g.get("app_id")), "title": g.get("name")}
