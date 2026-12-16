@@ -56,6 +56,8 @@ class GameEntry:
             'keep-cloud', 'no-cloud'); boşsa genel ayar uygulanır.
         steam_accept_anti_cheat (bool): Anti-cheat'li oyunu headless host ile
             başlatma onayı (vapor `--accept-anti-cheat`).
+        steam_proton (str): vapor başlatmasında kullanılacak Proton build adı
+            (örn. `Proton-GE`); boşsa vapor varsayılanı uygulanır.
     """
 
     name: str = ""
@@ -91,6 +93,7 @@ class GameEntry:
     fps_limit: str = ""
     steam_cloud_policy: str = ""
     steam_accept_anti_cheat: bool = False
+    steam_proton: str = ""
 
     def safe_name(self) -> str:
         """

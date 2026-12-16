@@ -197,7 +197,7 @@ def _cmd_setting(args: argparse.Namespace) -> None:
     if 0 <= idx < len(games):
         game = games[idx]
         # CLI üzerinden gelen argümanlar var mı kontrol et (is not None ile boş stringleri de kabul ediyoruz)
-        cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id, args.steam_cloud]
+        cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id, args.steam_cloud, args.steam_proton]
         has_cli_update = any(p is not None for p in cli_params) or args.prefixclear or args.sandbox or args.no_sandbox or args.steam_accept_anti_cheat or args.no_steam_accept_anti_cheat
 
         if has_cli_update:
@@ -211,6 +211,7 @@ def _cmd_setting(args: argparse.Namespace) -> None:
             if args.steam_cloud is not None: game.steam_cloud_policy = "" if args.steam_cloud == "ask" else args.steam_cloud
             if args.steam_accept_anti_cheat: game.steam_accept_anti_cheat = True
             if args.no_steam_accept_anti_cheat: game.steam_accept_anti_cheat = False
+            if args.steam_proton is not None: game.steam_proton = "" if args.steam_proton == "default" else args.steam_proton
             if args.prefixclear: game.custom_prefix = ""
             if args.sandbox: game.use_sandbox = True
             if args.no_sandbox: game.use_sandbox = False
@@ -405,6 +406,7 @@ def _build_parser() -> argparse.ArgumentParser:
     set_parser.add_argument("--steam-cloud", choices=["keep-local", "keep-cloud", "no-cloud", "ask"], help="Steam Cloud çakışma politikası (ask=genel ayara bırakır)")
     set_parser.add_argument("--steam-accept-anti-cheat", action="store_true", help="Anti-cheat'li Steam oyununu headless host ile başlatmayı kabul eder")
     set_parser.add_argument("--no-steam-accept-anti-cheat", action="store_true", help="Anti-cheat kabulünü kaldırır")
+    set_parser.add_argument("--steam-proton", help="Steam oyunu için Proton build adı (örn. Proton-GE; default=vapor varsayılanı)")
     set_parser.add_argument("--sandbox", action="store_true", help="Oyunu korumalı alanda (Firejail) başlatmayı aktif eder")
     set_parser.add_argument("--no-sandbox", action="store_true", help="Oyunun korumalı alan (Firejail) ayarını devre dışı bırakır")
     set_parser.add_argument("--prefixclear", action="store_true", help="Özel prefix yolunu temizler")

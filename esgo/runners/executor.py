@@ -834,6 +834,9 @@ def _build_steam_launch(
         logger.warning(f"Bilinmeyen Steam Cloud politikasi yok sayildi: {policy}")
     if game.steam_accept_anti_cheat:
         cmd.append("--accept-anti-cheat")
+    proton_choice = (game.steam_proton or "").strip()
+    if proton_choice:
+        cmd += ["--proton", proton_choice]
     if game.arguments:
         try:
             cmd += ["--"] + shlex.split(game.arguments)
@@ -1656,6 +1659,12 @@ def _exit2_guidance(crash_buffer: List[str]) -> Optional[str]:
         return (
             "[UYARI] Anti-cheat onayı gerekli (kod: 2). "
             "Oyunun ayarından kabul edin: esgo setting <oyun> --steam-accept-anti-cheat"
+        )
+    if "unknown Proton build" in text:
+        return (
+            "[UYARI] Bilinmeyen Proton build'i (kod: 2). "
+            "Kullanılabilir build'ler vapor hata mesajında listelenir; oyun ayarında düzeltin: "
+            "esgo setting <oyun> --steam-proton <build>"
         )
     return None
 
