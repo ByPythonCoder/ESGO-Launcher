@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-16 — Özel kütüphane Steam doğrulama düzeltmesi (LEVEL 2):** vapor `list-installed` yalnızca kayıtlı kütüphaneleri gördüğü için `--library` ile ESGO dizinine kurulan oyunlar (Anomaly Agent) "kurulum bulunamadı" hatası alıyordu. `get_installed_games` artık indirme dizinindeki manifestleri de birleştiriyor; Anomaly Agent kütüphaneye aktarıldı (liste: 4 epic düzeni + Bannerlord + Anomaly). `pytest 124 passed` ✅.
+
 * **2026-12-16 — Steam listesi filtre düzeltmesi (LEVEL 1-2):** vapor `list` çıktısındaki tool/video/demo kayıtları (Dedicated Server'lar dahil, 209 kayıttan 160'ı) artık oyun listesine girmiyor; `_is_game_entry` yalnızca `kind="game"` kayıtlarını geçiriyor. Gerçek çıktıyla doğrulandı: 49 oyun, 0 Dedicated Server. `pytest 123 passed` ✅.
 
 * **2026-12-15 — Test izolasyonu düzeltmesi (LEVEL 2):** `test_import_all`'un mock'lanmamış steam içe aktarması, her tam koşuda gerçek `installed_games.json`'ı tek oyunla eziyordu (kullanıcı kütüphanesi 5→1 oldu). Kütüphane yedekten geri yüklendi; test üç aktarıcıyı da mock'luyor ve yeni `tests/conftest.py` tüm kullanıcı dosyalarını test başına izole ediyor. Doğrulama: tam koşu öncesi/sonrası gerçek dosya sağ özetleri aynı, `pytest 122 passed` ✅.

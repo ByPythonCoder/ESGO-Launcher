@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-16: Özel kütüphaneye kurulan Steam oyunu "kurulum bulunamadı" hatası (LEVEL 2)
+  - Sorun: vapor `--library` ile ESGO indirme dizinine kurulan oyun (Anomaly Agent) indirme sonrası doğrulamadan geçemiyordu: vapor `list-installed` yalnızca kayıtlı Steam kütüphanelerini tarıyor ve ESGO dizini `libraryfolders.vdf`'ye kayıtlı değil; ayrıca oyun ESGO kütüphanesine de giremiyordu.
+  - Çözüm: `SteamPlatform._scan_library_manifests` indirme dizinindeki `appmanifest_*.acf` dosyalarını tarayıp vapor biçiminde kayıtlar üretiyor; `get_installed_games` bunları vapor listesiyle birleştiriyor (mükerrerler vapor kaydında kalıyor). Doğrulama artık özel kütüphane kurulumlarını da buluyor ve içe aktarma bu oyunları kapsıyor.
+  - Doğrulama: yeni birleştirme testi + gerçek çıktıda Anomaly Agent listelendi; `pytest 124 passed` ✅
+
 - 2026-12-16: Steam listesinde sahip olunmayan "Dedicated Server" kayıtları (LEVEL 1-2)
   - Sorun: vapor `list` çıktısı yalnızca oyunları değil araçları (Dedicated Server ikilileri dahil), videoları, demoları ve uygulamaları da dönüyor (209 kayıt: 49 game, 126 tool, 24 video...). `SteamPlatform.get_games` hepsini oyun sanıp listeliyordu; sahip olunmayan oyunların server araçları da görünüyordu.
   - Çözüm: `_is_game_entry` yardımcısı `kind` alanına göre süzer (yalnızca `game`; alan yoksa eski biçim olarak dahil). Aynı filtre `get_installed_games`'e de uygulandı. Gerçek çıktıyla doğrulama: liste 209 kayıttan 49 oyuna indi, Dedicated Server sayısı 0.
