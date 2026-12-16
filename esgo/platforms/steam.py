@@ -13,6 +13,8 @@ Vapor, legendary/gogdl ile aynı desende harici bir araçtır: makine çıktıs�
 """
 
 import json
+import os
+import random
 import re
 from pathlib import Path
 from typing import List, Optional
@@ -53,7 +55,7 @@ def _loads_json(text: str):
     return None
 
 
-_ACF_KV_RE = re.compile(r'"(appid|name|installdir)"\s+"([^"]*)"')
+_ACF_KV_RE = re.compile(r'"(appid|name|installdir|SizeOnDisk)"\s+"([^"]*)"')
 
 
 def _scan_library_manifests(library_root: str) -> List[dict[str, object]]:
@@ -89,13 +91,124 @@ def _scan_library_manifests(library_root: str) -> List[dict[str, object]]:
             fields.setdefault(key, value)
         name = fields.get("name") or app_id_str
         install_dir_name = fields.get("installdir") or name
+        try:
+            size_on_disk = int(fields.get("SizeOnDisk") or 0)
+        except ValueError:
+            size_on_disk = 0
         found.append({
             "app_id": int(app_id_str),
             "name": name,
             "install_dir": str(steamapps / "common" / install_dir_name),
             "library": str(library_root),
+            "size_on_disk": size_on_disk,
         })
     return found
+
+
+def _steam_libraryfolders_path() -> Optional[Path]:
+    """
+    Steam `libraryfolders.vdf` dosyasının ilk mevcut konumunu döndürür.
+
+    Returns:
+        Mevcut dosya yolu; bilinen konumların hiçbiri yoksa None.
+    """
+    candidates: List[Path] = []
+    steam_root_env = os.environ.get("STEAM_ROOT", "")
+    if steam_root_env:
+        candidates.append(Path(steam_root_env) / "steamapps" / "libraryfolders.vdf")
+    candidates.append(Path.home() / ".local" / "share" / "Steam" / "steamapps" / "libraryfolders.vdf")
+    candidates.append(Path.home() / ".steam" / "steam" / "steamapps" / "libraryfolders.vdf")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _steam_client_running() -> bool:
+    """
+    Resmi Steam istemcisinin çalışıp çalışmadığını söyler.
+
+    Returns:
+        `pgrep -x steam` eşleşme bulursa True; pgrep yoksa veya eşleşme yoksa False.
+    """
+    try:
+        res = run_capture(["pgrep", "-x", "steam"], timeout=5)
+        return res.returncode == 0
+    except Exception as e:
+        logger.debug(f"Steam surec kontrolu yapilamadi: {e}")
+        return False
+
+
+def ensure_library_registered(library_root: str) -> bool:
+    """
+    ESGO kütüphane dizinini Steam'in `libraryfolders.vdf` dosyasına kaydeder.
+
+    vapor yalnızca kayıtlı kütüphaneleri gördüğü için (`list-installed` ve
+    `launch`), `--library` kurulumlarının başlatılabilmesi bu kayda bağlıdır.
+    Kayıt yoksa yedek alınıp atomik yazılır; Steam istemcisi çalışıyorsa
+    (çıkışta dosyayı ezer) veya dosya bulunamazsa kayıt atlanır.
+
+    Args:
+        library_root: Kaydedilecek kütüphane kökü (`steamapps` klasörünü içeren).
+
+    Returns:
+        Kütüphane kayıtlıysa (önceden veya bu çağrıyla) True.
+    """
+    if not library_root:
+        return False
+    root_abs = str(Path(library_root).expanduser().resolve())
+    vdf_path = _steam_libraryfolders_path()
+    if vdf_path is None:
+        logger.debug("libraryfolders.vdf bulunamadi, kayit atlandi.")
+        return False
+    try:
+        text = vdf_path.read_text(encoding="utf-8")
+    except OSError as e:
+        logger.warning(f"libraryfolders.vdf okunamadi ({vdf_path}): {e}")
+        return False
+    if root_abs in text:
+        return True
+    if _steam_client_running():
+        print("[UYARI] Steam istemcisi calisiyor; kutuphane kaydi atlandi (Steam kapaninca tekrar deneyin).")
+        logger.warning("Steam calisirken libraryfolders.vdf duzenlenmedi.")
+        return False
+
+    indices = [int(m) for m in re.findall(r'"(\d+)"\s*\{', text)]
+    next_index = (max(indices) + 1) if indices else 0
+    apps_lines = ""
+    for entry in _scan_library_manifests(root_abs):
+        apps_lines += f'\t\t\t"{entry["app_id"]}"\t\t"{entry["size_on_disk"]}"\n'
+    new_entry = (
+        f'\t"{next_index}"\n'
+        f"\t{{\n"
+        f'\t\t"path"\t\t"{root_abs}"\n'
+        f'\t\t"label"\t\t""\n'
+        f'\t\t"contentid"\t\t"{random.getrandbits(63)}"\n'
+        f'\t\t"totalsize"\t\t"0"\n'
+        f'\t\t"apps"\n'
+        f"\t\t{{\n"
+        f"{apps_lines}"
+        f"\t\t}}\n"
+        f"\t}}\n"
+    )
+    stripped = text.rstrip()
+    if not stripped.endswith("}"):
+        logger.warning("libraryfolders.vdf beklenen bicimde degil, kayit atlandi.")
+        return False
+    new_text = stripped[:-1] + new_entry + "}\n"
+    try:
+        from esgo.core.file_utils import create_file_backup
+
+        create_file_backup(str(vdf_path))
+        tmp_path = vdf_path.with_name(vdf_path.name + ".tmp-esgo")
+        tmp_path.write_text(new_text, encoding="utf-8")
+        tmp_path.replace(vdf_path)
+    except OSError as e:
+        logger.warning(f"libraryfolders.vdf yazilamadi ({vdf_path}): {e}")
+        return False
+    print(f"[BİLGİ] ESGO kütüphanesi Steam'e kaydedildi: {root_abs}")
+    logger.info(f"Steam kutuphanesi kaydedildi: {root_abs}")
+    return True
 
 
 def _is_game_entry(entry: dict) -> bool:
@@ -298,6 +411,9 @@ class SteamPlatform(BasePlatform):
         if existing is not None:
             print(f"[{_t('info')}] {_t('download_already_queued').format(status=existing.status)}")
             return
+
+        if install_path:
+            ensure_library_registered(install_path)
 
         print("\n" + _t("steam_download_started").format(title=title or app_name))
         cmd = [self.bin_path, "install", str(app_name), "-y"]

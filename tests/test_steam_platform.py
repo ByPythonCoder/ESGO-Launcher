@@ -130,3 +130,63 @@ def test_installed_games_merges_custom_library_manifests(monkeypatch, tmp_path) 
     assert anomaly["prefix"] == str(root)
     # Mükerrer Bannerlord vapor kaydından kalır (manifestle ezilmez).
     assert games[0]["path"].startswith("/steam/common/")
+
+
+def _fake_steam_layout(tmp_path, monkeypatch):
+    """Sahte Steam kökü + libraryfolders.vdf kurar; ev dizinini izole eder."""
+    fake_home = tmp_path / "home"
+    steam_root = fake_home / ".local/share/Steam"
+    (steam_root / "steamapps").mkdir(parents=True)
+    vdf = steam_root / "steamapps" / "libraryfolders.vdf"
+    vdf.write_text(
+        '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"'
+        + str(steam_root)
+        + '"\n\t\t"apps"\n\t\t{\n\t\t\t"261550"\t\t"123"\n\t\t}\n\t}\n}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(steam_mod, "_steam_client_running", lambda: False)
+    return vdf
+
+
+def test_ensure_library_registers_and_is_idempotent(monkeypatch, tmp_path) -> None:
+    """Kayıtsız kütüphane vdf'ye eklenir; ikinci çağrı dosyayı değiştirmez."""
+    vdf = _fake_steam_layout(tmp_path, monkeypatch)
+    esgo_root = tmp_path / "home/Games/ESGO"
+    steamapps = esgo_root / "steamapps"
+    steamapps.mkdir(parents=True)
+    (steamapps / "appmanifest_2378620.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"2378620"\n\t"name"\t\t"Anomaly Agent"\n'
+        '\t"installdir"\t\t"Anomaly Agent"\n\t"SizeOnDisk"\t\t"423160425"\n}\n',
+        encoding="utf-8",
+    )
+
+    assert steam_mod.ensure_library_registered(str(esgo_root)) is True
+    text = vdf.read_text(encoding="utf-8")
+    assert str(esgo_root) in text
+    assert '"2378620"' in text and "423160425" in text
+    assert '\t"1"' in text
+
+    assert steam_mod.ensure_library_registered(str(esgo_root)) is True
+    assert vdf.read_text(encoding="utf-8") == text
+
+
+def test_ensure_library_skips_when_steam_running(monkeypatch, tmp_path) -> None:
+    """Steam istemcisi çalışıyorsa vdf'ye dokunulmaz."""
+    vdf = _fake_steam_layout(tmp_path, monkeypatch)
+    monkeypatch.setattr(steam_mod, "_steam_client_running", lambda: True)
+    before = vdf.read_text(encoding="utf-8")
+
+    assert steam_mod.ensure_library_registered(str(tmp_path / "home/Games/ESGO")) is False
+    assert vdf.read_text(encoding="utf-8") == before
+
+
+def test_ensure_library_without_vdf_returns_false(monkeypatch, tmp_path) -> None:
+    """libraryfolders.vdf yoksa kayıt sessizce atlanır."""
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: fake_home))
+    monkeypatch.setenv("STEAM_ROOT", str(tmp_path / "nowhere"))
+    monkeypatch.setattr(steam_mod, "_steam_client_running", lambda: False)
+
+    assert steam_mod.ensure_library_registered(str(tmp_path / "Games/ESGO")) is False

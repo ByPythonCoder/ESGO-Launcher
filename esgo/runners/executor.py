@@ -1149,6 +1149,10 @@ def _launch_game_impl(
 
     if is_epic_launch:
         if game.source == "steam":
+            if config.download_path:
+                from esgo.platforms.steam import ensure_library_registered
+
+                ensure_library_registered(config.download_path)
             steam_cmd = _build_steam_launch(game, env)
             if steam_cmd is None:
                 return
