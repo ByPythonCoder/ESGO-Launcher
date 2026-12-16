@@ -75,3 +75,19 @@ def test_search_parsing(monkeypatch) -> None:
     items = _platform().search("Counter-Strike")
     assert items and items[0]["app_id"] == 730
     assert captured[0][1:] == ["--json", "search", "Counter-Strike"]
+
+
+def test_get_games_filters_non_game_kinds(monkeypatch) -> None:
+    """Dedicated Server gibi tool/video/demo kayıtları oyun listesine girmez."""
+    captured: list = []
+    payload = json.dumps([
+        {"app_id": 261550, "name": "Mount & Blade II: Bannerlord", "kind": "game"},
+        {"app_id": 294420, "name": "7 Days to Die Dedicated Server", "kind": "tool"},
+        {"app_id": 640, "name": "Alien Swarm - SDK", "kind": "tool"},
+        {"app_id": 990, "name": "Some Trailer", "kind": "video"},
+        {"app_id": 1234, "name": "Some Demo", "kind": "demo"},
+        {"app_id": 42, "name": "Kindsiz Eski Kayit"},
+    ])
+    monkeypatch.setattr(pr.subprocess, "run", _fake_run(payload, captured))
+    games = _platform().get_games()
+    assert [g["app_name"] for g in games] == ["261550", "42"]

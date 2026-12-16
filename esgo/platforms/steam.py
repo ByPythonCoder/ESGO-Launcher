@@ -51,6 +51,25 @@ def _loads_json(text: str):
     return None
 
 
+def _is_game_entry(entry: dict) -> bool:
+    """
+    Vapor kaydının oyun olarak listelenip listelenemeyeceğini söyler.
+
+    vapor `list` çıktısı oyunlar dışında araçları (Dedicated Server
+    ikilileri dahil), videoları, demoları ve uygulamaları da döker;
+    `kind` alanı yalnızca oyunları süzer. Alanı olmayan kayıtlar
+    (eski biçim) oyun sayılır.
+
+    Args:
+        entry: Tek bir vapor uygulama kaydı.
+
+    Returns:
+        Kayıt oyun olarak listelenebilirse True.
+    """
+    kind = entry.get("kind")
+    return kind is None or kind == "game"
+
+
 class SteamPlatform(BasePlatform):
     """
     Vapor CLI aracı üzerinden Steam platformunu yöneten adaptör sınıfı.
@@ -160,7 +179,7 @@ class SteamPlatform(BasePlatform):
                 return [
                     {"app_name": str(g.get("app_id")), "title": g.get("name")}
                     for g in data
-                    if isinstance(g, dict) and g.get("app_id") is not None
+                    if isinstance(g, dict) and g.get("app_id") is not None and _is_game_entry(g)
                 ]
         except Exception as e:
             logger.error(f"Steam listesi alinamadi: {e}")
@@ -191,7 +210,7 @@ class SteamPlatform(BasePlatform):
                         "wine": "",
                     }
                     for g in data
-                    if isinstance(g, dict) and g.get("app_id") is not None
+                    if isinstance(g, dict) and g.get("app_id") is not None and _is_game_entry(g)
                 ]
         except Exception as e:
             logger.error(f"Steam kurulu oyun listesi alinamadi: {e}")
