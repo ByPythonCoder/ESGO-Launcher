@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-16: vapor/Aurora derleme uyarıları temizlendi (upstream)
+  - vapor `Cargo.toml`'daki gereksiz `homepage` alanı kaldırıldı (365f89a).
+  - Aurora `pads_shm.rs`'deki `fetch_update` kullanıma MSRV (1.85) yorumu ile `#[allow(deprecated)]` eklendi — `try_update` Rust 1.95 gerektirdiği için yeniden adlandırma MSRV artırımına bırakıldı (78fb152); vapor submodule pin'i güncellendi (ca03d6c, önce Aurora push edilmeli).
+  - `pads.rs`'deki `dead_code` FFI alanlarına dokunulmadı (ABI gereği). Derleme çıktısında iki uyarı da yok.
+
 - 2026-12-16: Steam Cloud çakışması "crash" sanılıyordu (LEVEL 2)
   - Sorun: vapor launch, bulut çakışmasında çıkış kodu 2 ile duruyor ("needs decision"); ESGO bunu genel crash yolu sayıp "Oyun beklenmedik şekilde kapandı" basıyordu.
   - Çözüm: `_exit2_guidance` cloud/anti-cheat karar durumlarını tanıyıp çözüm komutunu gösteriyor (crash log yine yazılır). Kalıcı çözüm için oyun/genel `steam_cloud_policy` ayarı eklendi (keep-local/keep-cloud/no-cloud; no-cloud = bulut senkronu kapalı), anti-cheat için `steam_accept_anti_cheat` alanı; bayraklar `_build_steam_launch`'ta uygulanıyor, CLI `setting --steam-cloud/--steam-accept-anti-cheat` ve genel ayarlar menüsü (9) ile değiştirilebiliyor.
