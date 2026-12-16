@@ -13,7 +13,9 @@ Vapor, legendary/gogdl ile aynı desende harici bir araçtır: makine çıktıs�
 """
 
 import json
-from typing import Optional
+import re
+from pathlib import Path
+from typing import List, Optional
 
 from esgo.core import logger
 from esgo.core.i18n import _t
@@ -49,6 +51,51 @@ def _loads_json(text: str):
             except ValueError:
                 continue
     return None
+
+
+_ACF_KV_RE = re.compile(r'"(appid|name|installdir)"\s+"([^"]*)"')
+
+
+def _scan_library_manifests(library_root: str) -> List[dict[str, object]]:
+    """
+    `<library_root>/steamapps/appmanifest_*.acf` dosyalarından kurulu oyunları çıkarır.
+
+    vapor `list-installed` yalnızca kayıtlı Steam kütüphanelerini taradığı için
+    ESGO'nun indirme dizinine `--library` ile kurulan oyunlar listede görünmez;
+    bu tarama manifestlerden onları tamamlar.
+
+    Args:
+        library_root: `steamapps` klasörünü içeren kütüphane kökü.
+
+    Returns:
+        vapor `list-installed` kaydıyla aynı biçimde sözlükler
+        (`app_id`, `name`, `install_dir`, `library`).
+    """
+    steamapps = Path(library_root) / "steamapps"
+    found: List[dict[str, object]] = []
+    if not steamapps.is_dir():
+        return found
+    for manifest in sorted(steamapps.glob("appmanifest_*.acf")):
+        app_id_str = manifest.stem.removeprefix("appmanifest_")
+        if not app_id_str.isdigit():
+            continue
+        try:
+            text = manifest.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            logger.debug(f"Manifest okunamadi ({manifest}): {e}")
+            continue
+        fields: dict[str, str] = {}
+        for key, value in _ACF_KV_RE.findall(text):
+            fields.setdefault(key, value)
+        name = fields.get("name") or app_id_str
+        install_dir_name = fields.get("installdir") or name
+        found.append({
+            "app_id": int(app_id_str),
+            "name": name,
+            "install_dir": str(steamapps / "common" / install_dir_name),
+            "library": str(library_root),
+        })
+    return found
 
 
 def _is_game_entry(entry: dict) -> bool:
@@ -196,25 +243,42 @@ class SteamPlatform(BasePlatform):
         if not self._require_bin():
             return []
 
+        entries: list[dict[str, object]] = []
         try:
             res = run_capture([self.bin_path, "--json", "list-installed"], timeout=60)
             data = _loads_json(res.stdout)
             if isinstance(data, list):
-                return [
-                    {
-                        "app_name": str(g.get("app_id")),
-                        "title": g.get("name"),
-                        "exe": "",
-                        "path": g.get("install_dir"),
-                        "prefix": g.get("library", ""),
-                        "wine": "",
-                    }
-                    for g in data
-                    if isinstance(g, dict) and g.get("app_id") is not None and _is_game_entry(g)
-                ]
+                entries = [g for g in data if isinstance(g, dict)]
         except Exception as e:
             logger.error(f"Steam kurulu oyun listesi alinamadi: {e}")
-        return []
+
+        # vapor yalnızca kayıtlı Steam kütüphanelerini tarar; ESGO indirme
+        # dizinine (--library) kurulan oyunlar manifestlerinden tamamlanır.
+        seen_ids = {str(g.get("app_id")) for g in entries}
+        try:
+            from esgo.core.config import load_config
+
+            download_path = load_config().download_path
+        except Exception as cfg_err:
+            logger.debug(f"Kurulu oyun taraması için config okunamadi: {cfg_err}")
+            download_path = ""
+        if download_path:
+            for extra in _scan_library_manifests(download_path):
+                if str(extra["app_id"]) not in seen_ids:
+                    entries.append(extra)
+
+        return [
+            {
+                "app_name": str(g.get("app_id")),
+                "title": g.get("name"),
+                "exe": "",
+                "path": g.get("install_dir"),
+                "prefix": g.get("library", ""),
+                "wine": "",
+            }
+            for g in entries
+            if g.get("app_id") is not None and _is_game_entry(g)
+        ]
 
     def install_game(self, app_name: str, install_path: str, title: str = "") -> None:
         """
