@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-16 — Steam Proton build seçimi (LEVEL 2):** Oyun başına `steam_proton` alanı `vapor launch --proton`a bağlandı (önceden ESGO seçeneği geçiremiyordu); `setting --steam-proton <build|default>` CLI ayarı ve bilinmeyen build için exit-2 yönlendirmesi eklendi. Yerel build'ler: proton_experimental, Proton-GE. `pytest 136 passed` ✅.
+
 * **2026-12-16 — Steam Cloud/anti-cheat başlatma politikası (LEVEL 2):** vapor exit-2 karar durumları artık crash gibi sunulmuyor; oyun/genel `steam_cloud_policy` (keep-local/keep-cloud/no-cloud) ve `steam_accept_anti_cheat` alanları başlatma bayraklarına bağlandı. Anomaly Agent'a kullanıcı isteğiyle `no-cloud` (bulut kapalı) uygulandı — dry-run'da doğrulandı. `pytest 132 passed` ✅.
 
 * **2026-12-16 — vapor `--slim` + ESGO benimsemesi (LEVEL 2-3):** vapor `list --slim` eklendi (773KB→20KB, kimlik alanları); kayıt adımı `register_library` yardımcısına çıktı ve testlere bağlandı (vapor dc0cea3). ESGO `get_games` önce slim deniyor, eski ikilide tam listeye düşüyor. `pytest 128 passed` ✅.

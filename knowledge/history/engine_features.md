@@ -1,4 +1,8 @@
 # Engine Features
+- 2026-12-16: Steam oyunlarına Proton build seçimi (LEVEL 2)
+  - `GameEntry.steam_proton` alanı (build adı) eklendi; `_build_steam_launch` değeri `--proton <build>` olarak geçiriyor. vapor seçimi oyun başına kalıcı kaydediyor (`set_app_proton`); ESGO ayarı her başlatmada yeniden uygulanıyor. `default` değeri alanı temizler.
+  - CLI: `esgo setting <oyun> --steam-proton <build>`; bilinmeyen build'de exit-2 yönlendirmesi düzeltme komutunu basıyor.
+  - Doğrulama: 4 yeni test + `pytest 136 passed`; yerel build listesi: proton_experimental, Proton-GE.
 - 2026-12-16: vapor `--slim` liste çıktısı + ESGO benimsemesi (LEVEL 2-3)
   - vapor'a `list --slim` / `list-installed --slim` eklendi (dc0cea3): JSON kayıtları kimlik alanlarına iner (773 KB → 20 KB). Kayıt akışı `register_library` yardımcısına çıkarıldı; 2 yeni CLI testi (slim projeksiyonu, kayıt yazımı — env izoleli).
   - ESGO `get_games` artık önce `--slim` deniyor; eski vapor ikilisi reddederse tam listeye düşüyor (testli). Gerçek çıktıda 49 oyun korundu.

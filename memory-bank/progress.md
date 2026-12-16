@@ -36,6 +36,7 @@
 * [x] **Özel kütüphane doğrulama düzeltmesi (2026-12-16, LEVEL 2):** `get_installed_games` indirme dizini manifestlerini de birleştiriyor; `--library` kurulumları artık doğrulanıyor ve içe aktarılabiliyor. `pytest 124 passed` ✅
 * [x] **Steam kütüphane kaydı düzeltmesi (2026-12-16, LEVEL 2):** ESGO, kurulum/başlatma öncesi indirme dizinini `libraryfolders.vdf`'ye yedekli kaydediyor; kayıtlı olmayan kütüphane oyunları artık başlatılabiliyor. `pytest 127 passed` ✅
 * [x] **Steam Cloud/anti-cheat politikası (2026-12-16, LEVEL 2):** Oyun/genel cloud politikası + anti-cheat kabul bayrağı başlatmaya bağlandı; exit-2 yönlendirme metni eklendi. Anomaly Agent `no-cloud` uygulandı (dry-run doğrulandı). `pytest 132 passed` ✅
+* [x] **Steam Proton build seçimi (2026-12-16, LEVEL 2):** Oyun başına `--proton` bayrağı (CLI ayarı + exit-2 bilinmeyen build yönlendirmesi) eklendi. `pytest 136 passed` ✅
 * [x] **Adım 4 — bağımlılık pinleme + CI + mypy hazırlığı (2026-12-15, LEVEL 2-3):** Pinli `requirements*.txt`, `[tool.mypy]` yapılandırması, GitHub CI (test 3.10/3.14 + bilgilendirme mypy işi), `build.sh` pinli kurulum. mypy tabanı: 102 hata (yeni modül temiz). Taze venv doğrulaması ✅ (bkz. `knowledge/history/engine_features.md`).
 * [x] **Epic import (2026-10-01, LEVEL 1):** Harf duyarsız exe eşleşmesi (`installed_games.py`); Witcher 3 içe aktarıldı, `pytest 20 passed`.
 * [x] **Aşama 6 (Level 3/4):** 100+ satırlık monolitik fonksiyonların bölünmesi — Madde 9 (9A–9E) ile tamamlandı (2026-12-15). Kalan: `_cleanup_orphans` (137) ve itch `get_games` (102) gelecek adaylar.
