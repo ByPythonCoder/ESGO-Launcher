@@ -1,5 +1,9 @@
 # Bug Fixes
 
+- 2026-12-16: Kütüphane kaydı düzeltmesi upstream'e taşındı (vapor)
+  - Asıl düzeltme vapor'da yapıldı (`install: register --library folder before downloading`, e04bd46): CLI artık kurulum öncesi `local::add_library` ile kütüphaneyi kaydediyor (libraries.txt + Steam `libraryfolders.vdf` senkronu); kayıt kaldırılıp yeni ikiliyle tekrar kurulumda kaydın vapor'ın kendisince yeniden oluşturulduğu doğrulandı.
+  - ESGO tarafındaki `ensure_library_registered` ve manifest taraması, eski vapor kurulumlarıyla kurulmuş oyunlar için idempotent güvenlik ağı olarak korundu; yeni akışta vapor kaydı yaptığı için ESGO çağrıları no-op.
+
 - 2026-12-16: Kayıtsız kütüphanedeki Steam oyunu başlatılamıyor (LEVEL 2)
   - Sorun: ESGO indirme dizinine `--library` ile kurulan oyun (Anomaly Agent) vapor tarafından "is not installed" ile reddediliyordu; doğrulama düzeltmesinden sonra bile başlatma çalışmıyordu çünkü vapor yalnızca kayıtlı Steam kütüphanelerini biliyor ve CLI kurulumu `libraryfolders.vdf`'ye kayıt eklemiyor.
   - Çözüm: `ensure_library_registered` — Steam kurulumu ve oyun başlatması öncesi ESGO kütüphanesi yedekli/atomik şekilde `libraryfolders.vdf`'ye kaydedilir; Steam istemcisi çalışıyorsa atlanır (Steam dosyayı kendi state'inden ezer). Kayıt mevcutsa tekrar dokunulmaz.
