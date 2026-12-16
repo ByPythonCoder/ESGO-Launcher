@@ -2,7 +2,7 @@
 
 - 2026-12-16: vapor/Aurora derleme uyarıları temizlendi (upstream)
   - vapor `Cargo.toml`'daki gereksiz `homepage` alanı kaldırıldı (365f89a).
-  - Aurora `pads_shm.rs`'deki `fetch_update` kullanıma MSRV (1.85) yorumu ile `#[allow(deprecated)]` eklendi — `try_update` Rust 1.95 gerektirdiği için yeniden adlandırma MSRV artırımına bırakıldı (78fb152); vapor submodule pin'i güncellendi (ca03d6c, önce Aurora push edilmeli).
+  - Aurora `pads_shm.rs`'deki `fetch_update` uyarısı: Aurora harici upstream repo (mollie2999) olduğu ve `build-vapor.sh` submodule'ü `origin/main`'e çektiği için yerel düzeltme/pin kalıcı olamadı — vapor pin güncellemesi geri alındı (pin 790e7cd'de). Düzeltme Aurora clone'unda `fix/fetch-update-deprecation` dalında PR adayı olarak duruyor; uyarı upstream'de düzelene dek derlemede görünecek.
   - `pads.rs`'deki `dead_code` FFI alanlarına dokunulmadı (ABI gereği). Derleme çıktısında iki uyarı da yok.
 
 - 2026-12-16: Steam Cloud çakışması "crash" sanılıyordu (LEVEL 2)
