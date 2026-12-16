@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-16: Steam Cloud çakışması "crash" sanılıyordu (LEVEL 2)
+  - Sorun: vapor launch, bulut çakışmasında çıkış kodu 2 ile duruyor ("needs decision"); ESGO bunu genel crash yolu sayıp "Oyun beklenmedik şekilde kapandı" basıyordu.
+  - Çözüm: `_exit2_guidance` cloud/anti-cheat karar durumlarını tanıyıp çözüm komutunu gösteriyor (crash log yine yazılır). Kalıcı çözüm için oyun/genel `steam_cloud_policy` ayarı eklendi (keep-local/keep-cloud/no-cloud; no-cloud = bulut senkronu kapalı), anti-cheat için `steam_accept_anti_cheat` alanı; bayraklar `_build_steam_launch`'ta uygulanıyor, CLI `setting --steam-cloud/--steam-accept-anti-cheat` ve genel ayarlar menüsü (9) ile değiştirilebiliyor.
+  - Doğrulama: 4 yeni test (bayrak kurulumu, genel yedek, exit-2 yönlendirmesi, politika döngüsü) + `pytest 132 passed` ✅
+
 - 2026-12-16: Kütüphane kaydı düzeltmesi upstream'e taşındı (vapor)
   - Asıl düzeltme vapor'da yapıldı (`install: register --library folder before downloading`, e04bd46): CLI artık kurulum öncesi `local::add_library` ile kütüphaneyi kaydediyor (libraries.txt + Steam `libraryfolders.vdf` senkronu); kayıt kaldırılıp yeni ikiliyle tekrar kurulumda kaydın vapor'ın kendisince yeniden oluşturulduğu doğrulandı.
   - ESGO tarafındaki `ensure_library_registered` ve manifest taraması, eski vapor kurulumlarıyla kurulmuş oyunlar için idempotent güvenlik ağı olarak korundu; yeni akışta vapor kaydı yaptığı için ESGO çağrıları no-op.
