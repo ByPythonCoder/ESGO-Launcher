@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-16: Steam listesinde sahip olunmayan "Dedicated Server" kayıtları (LEVEL 1-2)
+  - Sorun: vapor `list` çıktısı yalnızca oyunları değil araçları (Dedicated Server ikilileri dahil), videoları, demoları ve uygulamaları da dönüyor (209 kayıt: 49 game, 126 tool, 24 video...). `SteamPlatform.get_games` hepsini oyun sanıp listeliyordu; sahip olunmayan oyunların server araçları da görünüyordu.
+  - Çözüm: `_is_game_entry` yardımcısı `kind` alanına göre süzer (yalnızca `game`; alan yoksa eski biçim olarak dahil). Aynı filtre `get_installed_games`'e de uygulandı. Gerçek çıktıyla doğrulama: liste 209 kayıttan 49 oyuna indi, Dedicated Server sayısı 0.
+  - Doğrulama: yeni `test_get_games_filters_non_game_kinds` testi + `pytest 123 passed` ✅
+
 - 2026-12-15: Testin gerçek kullanıcı kütüphanesini ezmesi (LEVEL 2, veri kaybı düzeltmesi)
   - Olay: `tests/test_import_all.py` yalnızca epic/gog aktarıcılarını mock'luyordu; gerçek `import_steam_games` vapor kurulu makinede boş listeye Bannerlord ekleyip gerçek `installed_games.json`'ı tek oyunla **üzerine yazıyordu**. Her tam test koşusu kullanıcının 5 oyunluk kütüphanesini 1 Steam oyununa indirgiyordu (yedek dosyalarındaki zaman deseninden doğrulandı).
   - Onarım: Kütüphane 20:54 öncesi yedekten geri yüklendi (5 oyun: 4 Epic + Bannerlord); ezme öncesi tek oyunluk durum `installed_games_manual_prerestore_20261215.json` olarak saklandı.
