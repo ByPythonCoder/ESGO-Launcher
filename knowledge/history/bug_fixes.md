@@ -1,5 +1,10 @@
 # Bug Fixes
 
+- 2026-12-16: Kayıtsız kütüphanedeki Steam oyunu başlatılamıyor (LEVEL 2)
+  - Sorun: ESGO indirme dizinine `--library` ile kurulan oyun (Anomaly Agent) vapor tarafından "is not installed" ile reddediliyordu; doğrulama düzeltmesinden sonra bile başlatma çalışmıyordu çünkü vapor yalnızca kayıtlı Steam kütüphanelerini biliyor ve CLI kurulumu `libraryfolders.vdf`'ye kayıt eklemiyor.
+  - Çözüm: `ensure_library_registered` — Steam kurulumu ve oyun başlatması öncesi ESGO kütüphanesi yedekli/atomik şekilde `libraryfolders.vdf`'ye kaydedilir; Steam istemcisi çalışıyorsa atlanır (Steam dosyayı kendi state'inden ezer). Kayıt mevcutsa tekrar dokunulmaz.
+  - Doğrulama: gerçek sistemde kayıt sonrası vapor 2 kütüphane görüyor, `launch --dry-run` planı sorunsuz; 3 yeni kayıt testi + `pytest 127 passed` ✅
+
 - 2026-12-16: Özel kütüphaneye kurulan Steam oyunu "kurulum bulunamadı" hatası (LEVEL 2)
   - Sorun: vapor `--library` ile ESGO indirme dizinine kurulan oyun (Anomaly Agent) indirme sonrası doğrulamadan geçemiyordu: vapor `list-installed` yalnızca kayıtlı Steam kütüphanelerini tarıyor ve ESGO dizini `libraryfolders.vdf`'ye kayıtlı değil; ayrıca oyun ESGO kütüphanesine de giremiyordu.
   - Çözüm: `SteamPlatform._scan_library_manifests` indirme dizinindeki `appmanifest_*.acf` dosyalarını tarayıp vapor biçiminde kayıtlar üretiyor; `get_installed_games` bunları vapor listesiyle birleştiriyor (mükerrerler vapor kaydında kalıyor). Doğrulama artık özel kütüphane kurulumlarını da buluyor ve içe aktarma bu oyunları kapsıyor.

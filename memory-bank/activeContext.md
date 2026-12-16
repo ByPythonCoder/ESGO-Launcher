@@ -33,6 +33,8 @@ Bu proje Antigravity (Google DeepMind) tarafından devralınmıştır. AI_GUIDEL
 
 ## Son Yapılan Değişiklikler
 
+* **2026-12-16 — Steam kütüphane kaydı düzeltmesi (LEVEL 2):** Kayıtsız dizine kurulan oyun vapor tarafından başlatılamıyordu (`is not installed`). Artık ESGO, kurulum ve başlatma öncesi indirme dizinini Steam'in `libraryfolders.vdf`'sine yedekli kaydediyor (Steam çalışıyorsa atlıyor). Anomaly Agent gerçek sistemde kaydedildi; vapor artık 2 kütüphaneyi görüyor ve `launch --dry-run` sorunsuz. `pytest 127 passed` ✅.
+
 * **2026-12-16 — Özel kütüphane Steam doğrulama düzeltmesi (LEVEL 2):** vapor `list-installed` yalnızca kayıtlı kütüphaneleri gördüğü için `--library` ile ESGO dizinine kurulan oyunlar (Anomaly Agent) "kurulum bulunamadı" hatası alıyordu. `get_installed_games` artık indirme dizinindeki manifestleri de birleştiriyor; Anomaly Agent kütüphaneye aktarıldı (liste: 4 epic düzeni + Bannerlord + Anomaly). `pytest 124 passed` ✅.
 
 * **2026-12-16 — Steam listesi filtre düzeltmesi (LEVEL 1-2):** vapor `list` çıktısındaki tool/video/demo kayıtları (Dedicated Server'lar dahil, 209 kayıttan 160'ı) artık oyun listesine girmiyor; `_is_game_entry` yalnızca `kind="game"` kayıtlarını geçiriyor. Gerçek çıktıyla doğrulandı: 49 oyun, 0 Dedicated Server. `pytest 123 passed` ✅.
