@@ -46,6 +46,8 @@ class EsgoConfig:
         verbose_output (bool): Detaylı konsol çıktısının aktif olup olmadığı.
         itch_api_key (str): Itch.io entegrasyonu için API anahtarı.
         launch_method (str): Global başlatma yöntemi ('native' veya 'umu-run').
+        steam_cloud_policy (str): Varsayılan Steam Cloud çakışma politikası
+            ('', 'keep-local', 'keep-cloud', 'no-cloud'); oyun özelinde ezilebilir.
     """
 
     proton_path: str = ""
@@ -55,6 +57,7 @@ class EsgoConfig:
     verbose_output: bool = True
     itch_api_key: str = ""
     launch_method: str = "native"
+    steam_cloud_policy: str = ""
 
     def get_log_dir(self) -> str:
         """

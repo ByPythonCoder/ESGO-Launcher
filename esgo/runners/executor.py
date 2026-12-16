@@ -782,16 +782,21 @@ def _epic_legendary_path(game: GameEntry, is_epic_launch: bool) -> Optional[str]
     return legendary
 
 
-def _build_steam_launch(game: GameEntry, env: dict[str, str]) -> Optional[List[str]]:
+def _build_steam_launch(
+    game: GameEntry, env: dict[str, str], config: Optional[EsgoConfig] = None
+) -> Optional[List[str]]:
     """
     Steam oyununu vapor üzerinden başlatma komutunu kurar ve ortamı temizler.
 
     vapor (Aurora motoru) Steam'in compatdata prefix'ini kendisi seçer;
     ESGO'nun kendi Proton/prefix ortam değişkenleri miras bırakılmaz.
+    Steam Cloud/anti-cheat karar bayrakları oyun ayarı, yoksa genel
+    ayardan çözülür.
 
     Args:
         game: Oyun kaydı.
         env: Temizlenecek ortam sözlüğü (yerinde değiştirilir).
+        config: Genel Steam Cloud politikası yedeği için yapılandırma.
 
     Returns:
         vapor başlatma komutu; vapor bulunamazsa veya argümanlar
@@ -822,6 +827,13 @@ def _build_steam_launch(game: GameEntry, env: dict[str, str]) -> Optional[List[s
     ):
         env.pop(_key, None)
     cmd = [vapor, "launch", game.platform_id]
+    policy = (game.steam_cloud_policy or (config.steam_cloud_policy if config else "") or "").strip().lower()
+    if policy in ("keep-local", "keep-cloud", "no-cloud"):
+        cmd.append(f"--{policy}")
+    elif policy not in ("", "ask"):
+        logger.warning(f"Bilinmeyen Steam Cloud politikasi yok sayildi: {policy}")
+    if game.steam_accept_anti_cheat:
+        cmd.append("--accept-anti-cheat")
     if game.arguments:
         try:
             cmd += ["--"] + shlex.split(game.arguments)
@@ -1153,7 +1165,7 @@ def _launch_game_impl(
                 from esgo.platforms.steam import ensure_library_registered
 
                 ensure_library_registered(config.download_path)
-            steam_cmd = _build_steam_launch(game, env)
+            steam_cmd = _build_steam_launch(game, env, config)
             if steam_cmd is None:
                 return
             cmd = steam_cmd
@@ -1624,6 +1636,30 @@ def _cleanup_sigterm_exit(process: Optional[subprocess.Popen[bytes]], env: dict[
         pass
 
 
+def _exit2_guidance(crash_buffer: List[str]) -> Optional[str]:
+    """
+    vapor çıkış kodu 2'nin bilinen karar durumları için çözüm önerisi üretir.
+
+    Args:
+        crash_buffer: Süreç çıktısının son satırları.
+
+    Returns:
+        Kullanıcıya gösterilecek yönlendirme metni; tanınmayan durumda None.
+    """
+    text = "\n".join(crash_buffer)
+    if "cloud save conflicts held the launch" in text:
+        return (
+            "[UYARI] Steam Cloud çakışması başlatmayı durdurdu (kod: 2). "
+            "Oyunun ayarından politika seçin: esgo setting <oyun> --steam-cloud keep-local|keep-cloud|no-cloud"
+        )
+    if "anti-cheat" in text.lower():
+        return (
+            "[UYARI] Anti-cheat onayı gerekli (kod: 2). "
+            "Oyunun ayarından kabul edin: esgo setting <oyun> --steam-accept-anti-cheat"
+        )
+    return None
+
+
 def _finalize_normal_exit(
     process: Optional[subprocess.Popen[bytes]],
     log_file: Optional[str],
@@ -1666,7 +1702,11 @@ def _finalize_normal_exit(
                         cf.write(f"Komut: {shlex.join(cmd)}\n\n")
                         cf.writelines(crash_buffer)
                     logger.warning(f"Crash log kaydedildi: {crash_file} [{process.returncode}]")
-                    print(f"[UYARI] Oyun beklenmedik sekilde kapandi (kod: {process.returncode}).")
+                    guidance = _exit2_guidance(crash_buffer) if process.returncode == 2 else None
+                    if guidance:
+                        print(guidance)
+                    else:
+                        print(f"[UYARI] Oyun beklenmedik sekilde kapandi (kod: {process.returncode}).")
                     print(f"       Crash log: {crash_file}")
                 except OSError as e:
                     logger.error(f"Crash log yazilamadi: {e}")

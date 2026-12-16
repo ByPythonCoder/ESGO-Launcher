@@ -197,8 +197,8 @@ def _cmd_setting(args: argparse.Namespace) -> None:
     if 0 <= idx < len(games):
         game = games[idx]
         # CLI üzerinden gelen argümanlar var mı kontrol et (is not None ile boş stringleri de kabul ediyoruz)
-        cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id]
-        has_cli_update = any(p is not None for p in cli_params) or args.prefixclear or args.sandbox or args.no_sandbox
+        cli_params = [args.name, args.exe, args.proton, args.prefix, args.args, args.env, args.umu_id, args.steam_cloud]
+        has_cli_update = any(p is not None for p in cli_params) or args.prefixclear or args.sandbox or args.no_sandbox or args.steam_accept_anti_cheat or args.no_steam_accept_anti_cheat
 
         if has_cli_update:
             if args.name is not None: game.name = args.name
@@ -208,6 +208,9 @@ def _cmd_setting(args: argparse.Namespace) -> None:
             if args.args is not None: game.arguments = args.args
             if args.env is not None: game.env_vars = args.env
             if args.umu_id is not None: game.umu_id = args.umu_id
+            if args.steam_cloud is not None: game.steam_cloud_policy = "" if args.steam_cloud == "ask" else args.steam_cloud
+            if args.steam_accept_anti_cheat: game.steam_accept_anti_cheat = True
+            if args.no_steam_accept_anti_cheat: game.steam_accept_anti_cheat = False
             if args.prefixclear: game.custom_prefix = ""
             if args.sandbox: game.use_sandbox = True
             if args.no_sandbox: game.use_sandbox = False
@@ -399,6 +402,9 @@ def _build_parser() -> argparse.ArgumentParser:
     set_parser.add_argument("--args", help="Başlatma parametrelerini değiştirir")
     set_parser.add_argument("--env", help="Çevre değişkenlerini değiştirir (Örn: 'DXVK_HUD=1')")
     set_parser.add_argument("--umu-id", help="ProtonFixes için UMU Veritabanı ID'sini değiştirir")
+    set_parser.add_argument("--steam-cloud", choices=["keep-local", "keep-cloud", "no-cloud", "ask"], help="Steam Cloud çakışma politikası (ask=genel ayara bırakır)")
+    set_parser.add_argument("--steam-accept-anti-cheat", action="store_true", help="Anti-cheat'li Steam oyununu headless host ile başlatmayı kabul eder")
+    set_parser.add_argument("--no-steam-accept-anti-cheat", action="store_true", help="Anti-cheat kabulünü kaldırır")
     set_parser.add_argument("--sandbox", action="store_true", help="Oyunu korumalı alanda (Firejail) başlatmayı aktif eder")
     set_parser.add_argument("--no-sandbox", action="store_true", help="Oyunun korumalı alan (Firejail) ayarını devre dışı bırakır")
     set_parser.add_argument("--prefixclear", action="store_true", help="Özel prefix yolunu temizler")

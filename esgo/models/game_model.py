@@ -52,6 +52,10 @@ class GameEntry:
         use_upscaling (bool): FSR / DLSS / NVAPI ölçekleme desteği.
         use_dxvk_hud (bool): DXVK HUD performans katmanının aktif edilmesi.
         fps_limit (str): DXVK_FRAME_RATE FPS sınırlama değeri.
+        steam_cloud_policy (str): Steam Cloud çakışma politikası ('', 'keep-local',
+            'keep-cloud', 'no-cloud'); boşsa genel ayar uygulanır.
+        steam_accept_anti_cheat (bool): Anti-cheat'li oyunu headless host ile
+            başlatma onayı (vapor `--accept-anti-cheat`).
     """
 
     name: str = ""
@@ -85,6 +89,8 @@ class GameEntry:
     use_upscaling: bool = False
     use_dxvk_hud: bool = False
     fps_limit: str = ""
+    steam_cloud_policy: str = ""
+    steam_accept_anti_cheat: bool = False
 
     def safe_name(self) -> str:
         """

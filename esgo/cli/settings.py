@@ -36,6 +36,8 @@ def _print_settings_menu(config: EsgoConfig) -> None:
     print(f"7) {_t('settings_verbose')}: {verbose_state}")
     launch_method_display = _t('settings_launch_method_native') if config.launch_method == "native" else _t('settings_launch_method_umurun')
     print(f"8) {_t('settings_launch_method')}: {launch_method_display}")
+    cloud_display = getattr(config, 'steam_cloud_policy', '') or _t('settings_steam_cloud_ask')
+    print(f"9) {_t('settings_steam_cloud')}: {cloud_display}")
     print(f"*) {_t('log_folder_auto')}: {config.get_log_dir()}")
     print(f"q) {_t('menu_back')}")
 
@@ -162,6 +164,22 @@ def _change_launch_method(config: EsgoConfig) -> None:
             print(f"\n[{_t('warning')}] {_t('settings_umurun_not_found')}")
 
 
+def _change_steam_cloud_policy(config: EsgoConfig) -> None:
+    """
+    Genel Steam Cloud politikasını döngüyle ilerletir: sor → keep-local → keep-cloud → no-cloud.
+
+    Args:
+        config: `steam_cloud_policy` alanı güncellenecek ayarlar.
+    """
+    order = ["", "keep-local", "keep-cloud", "no-cloud"]
+    current = getattr(config, 'steam_cloud_policy', '') or ""
+    nxt = order[(order.index(current) + 1) % len(order)] if current in order else ""
+    config.steam_cloud_policy = nxt
+    save_config(config)
+    display = nxt or _t('settings_steam_cloud_ask')
+    print(f"\n[{_t('info')}] {_t('settings_steam_cloud_changed').format(policy=display)}")
+
+
 def menu_settings() -> None:
     """
     Global ayarlar menüsünü gösterir ve kullanıcı değişikliklerini kaydeder.
@@ -198,6 +216,8 @@ def menu_settings() -> None:
             _toggle_verbose(config)
         elif choice == '8':
             _change_launch_method(config)
+        elif choice == '9':
+            _change_steam_cloud_policy(config)
 
         elif choice == 'q':
             break
